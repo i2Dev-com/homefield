@@ -20,9 +20,10 @@ fail, such as a new guard in the routing expression, bumps the minor version
   from `HOMEFIELD_GITHUB_HOST` (github.com by default), passed explicitly.
   The connect's hooks list is also captured and checked instead of piped
   into `head -1`, which under `set -o pipefail` aborted `webhook connect`
-  and `webhook setup` (the tunnel list) with exit 1 and no output — gh's or
-  cloudflared's error silenced by `2>/dev/null`, the abort silent with it;
-  both now refuse with the reason. `report`/`cost` refuse a
+  and `webhook setup` (the tunnel list) with exit 1 and no output — gh's
+  error silenced by `2>/dev/null`, the abort silent with it. The connect
+  now refuses naming the repo, with gh's own error still on stderr, and
+  setup names the tunnel list to run to see why. `report`/`cost` refuse a
   `HOMEFIELD_GITHUB_HOST` that is not a hostname, as `adopt` does.
 - Fixed: `re-register --watch` no longer dies on the first VM that cannot be
   probed (#328). A Stopped (or suspended) VM was asked whether a job was
