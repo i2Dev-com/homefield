@@ -211,6 +211,7 @@ live() {
   : >"$work/calls"
   out="$(env -i PATH="$stubs:$PATH" CALLS="$work/calls" RUNS="$work/runs" JOBS="$work/jobs" HOME="$work" \
     ${GH_FAIL:+GH_FAIL=1} HOMEFIELD_REPORT_TODAY="$REPORT_TODAY" \
+    HOMEFIELD_GITHUB_HOST="${HOMEFIELD_GITHUB_HOST:-}" \
     python3 "$ROOT/tools/report.py" "$@" 2>&1)"
   rc=$?
 }
@@ -231,6 +232,18 @@ record "live: repeated --repo asks each repository" "2/2" \
 GH_FAIL=1 live --repo acme/app --since 2026-10-01 --until 2026-10-02
 record "live: a gh failure is the one-line refusal, not a traceback" "nonzero/yes/no" \
   "$(nonzero "$rc")/$(echo "$out" | grep -q 'gh api repos/acme/app/.* failed' && echo yes || echo no)/$(echo "$out" | grep -q Traceback && echo yes || echo no)"
+# The report follows HOMEFIELD_GITHUB_HOST (--hostname), like every other
+# gh call: it must reach the host the runner is registered at, not gh's
+# ambient GH_HOST (#329).
+HOMEFIELD_GITHUB_HOST=ghe.example.com
+live --repo acme/app --since 2026-10-01 --until 2026-10-02
+record "live: HOMEFIELD_GITHUB_HOST reaches gh as --hostname" "yes/0" \
+  "$(grep -q -- '--hostname ghe.example.com' "$work/calls" && echo yes || echo no)/$rc"
+HOMEFIELD_GITHUB_HOST='not a hostname'
+live --repo acme/app --since 2026-10-01 --until 2026-10-02
+record "live: a HOMEFIELD_GITHUB_HOST that is not a hostname is refused" "nonzero/yes/no" \
+  "$(nonzero "$rc")/$(echo "$out" | grep -q 'HOMEFIELD_GITHUB_HOST must be a hostname' && echo yes || echo no)/$(echo "$out" | grep -q Traceback && echo yes || echo no)"
+unset HOMEFIELD_GITHUB_HOST
 # The default window: the first of the current month through today, in UTC
 # (the window report.py computes). The clock is pinned with
 # HOMEFIELD_REPORT_TODAY — the test never reads the host's clock — and the

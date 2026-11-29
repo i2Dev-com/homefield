@@ -518,6 +518,7 @@ live() {
   : >"$work/calls"
   out="$(env -i PATH="$stubs:$PATH" CALLS="$work/calls" RUNS="$work/runs" JOBS="$work/jobs" HOME="$work" \
     ${GH_FAIL:+GH_FAIL=1} HOMEFIELD_COST_TODAY="$COST_TODAY" \
+    HOMEFIELD_GITHUB_HOST="${HOMEFIELD_GITHUB_HOST:-}" \
     python3 "$ROOT/tools/cost.py" "$@" 2>&1)"
   rc=$?
 }
@@ -534,6 +535,19 @@ record "live: default window header shows 2026-11-01 to 2026-11-30" "0/yes/yes" 
 GH_FAIL=1 live --repo acme/app --since 2026-11-29 --until 2026-11-30
 record "live: gh failure exits cleanly without traceback" "nonzero/yes/no" \
   "$(nonzero "$rc")/$(echo "$out" | grep -q 'gh api repos/acme/app/.* failed' && echo yes || echo no)/$(echo "$out" | grep -q Traceback && echo yes || echo no)"
+
+# cost borrows report's gh calls, so the host follows HOMEFIELD_GITHUB_HOST
+# through them (--hostname): the projection must read the host the runner is
+# registered at, not gh's ambient GH_HOST (#329)
+HOMEFIELD_GITHUB_HOST=ghe.example.com
+live --repo acme/app --included 0 --json
+record "live: HOMEFIELD_GITHUB_HOST reaches gh as --hostname" "yes/0" \
+  "$(grep -q -- '--hostname ghe.example.com' "$work/calls" && echo yes || echo no)/$rc"
+HOMEFIELD_GITHUB_HOST='not a hostname'
+live --repo acme/app --included 0 --json
+record "live: a HOMEFIELD_GITHUB_HOST that is not a hostname is refused" "nonzero/yes/no" \
+  "$(nonzero "$rc")/$(echo "$out" | grep -q 'HOMEFIELD_GITHUB_HOST must be a hostname' && echo yes || echo no)/$(echo "$out" | grep -q Traceback && echo yes || echo no)"
+unset HOMEFIELD_GITHUB_HOST
 
 out="$(HOMEFIELD_COST_TODAY=bad-date PATH="$stubs:$PATH" HOME="$work" python3 "$ROOT/tools/cost.py" --repo acme/app 2>&1)"; rc=$?
 record "bad HOMEFIELD_COST_TODAY is refused without traceback" "nonzero/yes/no" \

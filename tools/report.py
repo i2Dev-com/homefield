@@ -55,10 +55,23 @@ def die(message):
     sys.exit(1)
 
 
+def gh_host_arg(die=die):
+    """gh's --hostname for HOMEFIELD_GITHUB_HOST, empty for github.com: the
+    report must reach the host the runner is registered at, not gh's ambient
+    GH_HOST (#329). The same rule bin/lib/github.sh's github_host applies:
+    a bare hostname, letters/digits/'.'/'-'/'_' only."""
+    host = os.environ.get("HOMEFIELD_GITHUB_HOST", "").strip()
+    if not host:
+        return []
+    if not all(c.isalnum() or c in "._-" for c in host):
+        die(f"HOMEFIELD_GITHUB_HOST must be a hostname (letters, digits, '.', '-', '_'), got: {host}")
+    return ["--hostname", host]
+
+
 def gh_lines(path, jq, die=die):
     """JSON objects, one per line of `gh api --paginate PATH --jq JQ`."""
     result = subprocess.run(
-        ["gh", "api", "--paginate", path, "--jq", jq],
+        ["gh", "api", "--paginate", path, "--jq", jq, *gh_host_arg(die)],
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
