@@ -68,7 +68,7 @@ agents that drive the tool without a human in the loop. The guides:
 | `HOMEFIELD_LIMA_CACHE_DIR` | Lima's download cache root for `preflight` image caching (default `~/Library/Caches/lima`) |
 | `HOMEFIELD_LIMA_TEMPLATE` | Override the Lima template YAML path checked by `preflight` image pre-fetching |
 | `HOMEFIELD_AUTO_UPDATE` | Periodic mode for `homefield update --auto`: `off` (default), `notify` (check only), or `patch` (auto-apply patch bumps while idle) |
-| `HOMEFIELD_UPDATE_INTERVAL` | Seconds between `homefield update --auto` checks and LaunchAgent runs (default `21600` = 6h; `0` disables) |
+| `HOMEFIELD_UPDATE_INTERVAL` | Seconds between `homefield update --auto` checks and LaunchAgent runs (default `21600` = 6h; `0` disables). The auto gate tolerates launchd's `StartInterval` jitter: a run from 90% of the interval on still checks |
 | `HOMEFIELD_AUTO_UPDATE_MINOR` | Set `1` to allow minor/major bumps in `HOMEFIELD_AUTO_UPDATE=patch` mode (default `0`) |
 | `HOMEFIELD_WATCH_SLEEP_BUDGET` | Seconds the sleep-side flip may take before the watcher kills it (default 20, of the ~30 s macOS grants before it forces the sleep) |
 | `HOMEFIELD_WATCH_WAKE_WAIT` | Seconds `route-watch wake` waits per VM for its runner to be listed online (default 120) |

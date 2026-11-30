@@ -131,8 +131,21 @@ EOF
     cat >"$CASE_DIR/tool/bin/cmd-diagnose.sh" <<'EOF'
 #!/usr/bin/env bash
 cmd_diagnose() {
-  printf '%s\n' "OLD_DIAGNOSE:$*" >>"${UPD_CALL_LOG:?}"
+  printf '%s\n' "OLD_DIAGNOSE:${INSTANCE:-}:$*" >>"${UPD_CALL_LOG:?}"
   exit "${STUB_OLD_DG_RC:-0}"
+}
+EOF
+  fi
+  # The old tool's upgrade is stubbed the same way, so the rollback's
+  # re-provision of an already-upgraded VM can be asserted in the call log
+  # without running the real upgrade against the stub limactl. --instance is
+  # parsed into INSTANCE before the dispatch, so the instance is not in "$@".
+  if [ "${STUB_OLD_UP:-0}" = "1" ]; then
+    cat >"$CASE_DIR/tool/bin/cmd-install.sh" <<'EOF'
+#!/usr/bin/env bash
+cmd_upgrade() {
+  printf '%s\n' "OLD_UPGRADE:${INSTANCE:-}:$*" >>"${UPD_CALL_LOG:?}"
+  exit "${STUB_OLD_UP_RC:-0}"
 }
 EOF
   fi
@@ -252,7 +265,7 @@ calls="$(cat "$CALL_LOG")"
 record "rollback on upgrade failure: nonzero, restored .homefield-ref, re-ran diagnose" "nonzero/yes/yes/yes" "$(nonzero "$rc")/$(has "$out" "rolled back to v0.5.3")/$(has "$ref_after" "ref=v0.5.3")/$(has "$calls" "OLD_DIAGNOSE:")"
 
 # 11. Rollback when post-update diagnose fails
-STUB_OLD_DG=1 setup_env rollback_diagnose
+STUB_OLD_UP=1 STUB_OLD_DG=1 setup_env rollback_diagnose
 printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
 TAR_FAIL_DG="$TMP/fail-dg.tar.gz"
 make_tarball "$TAR_FAIL_DG" "homefield-${BBB}" 0 1
@@ -349,5 +362,126 @@ out="$(env -i HOME="$CASE_DIR/home" PATH="$CASE_DIR/stubs:$PATH" UPD_CALL_LOG="$
 plist="$CASE_DIR/launch_agents/com.homefield.update.plist"
 plist_body="$(cat "$plist")"
 record "--schedule install with overrides: preserves --instance, STATE_DIR, and escaped LIMA_HOME" "0/yes/yes/yes/yes" "$rc/$(has "$plist_body" "<string>--instance</string>")/$(has "$plist_body" "<string>runner-2</string>")/$(has "$plist_body" "<string>${CASE_DIR}/custom_state</string>")/$(has "$plist_body" "<string>${CASE_DIR}/lima&lt;1&gt;&amp;2</string>")"
+
+# 20. Stopped VM (fleet): not started, not upgraded; the tool itself still updates
+setup_env stopped_vm
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_LIMA_LIST="homefield Stopped"
+STUB_JOB_RC=1
+out="$(run_update)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+calls="$(cat "$CALL_LOG")"
+record "stopped VM: skipped without starting it, tool still updates" "0/yes/yes/yes/no" "$rc/$(has "$out" "not starting it")/$(has "$out" "updated homefield to v0.5.4")/$(has "$ref_after" "ref=v0.5.4")/$(has "$calls" "NEW_HF:--instance homefield upgrade")"
+
+# 21. Explicit --instance on a Stopped VM: nothing is started, exit 0
+setup_env stopped_explicit
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_LIMA_LIST="homefield Stopped"
+STUB_JOB_RC=1
+out="$(env -i HOME="$CASE_DIR/home" PATH="$CASE_DIR/stubs:$PATH" UPD_CALL_LOG="$CALL_LOG" HOMEFIELD_STATE_DIR="$CASE_DIR/state" HOMEFIELD_LAUNCH_AGENTS_DIR="$CASE_DIR/launch_agents" STUB_TARBALL="$TAR_OK" STUB_LIMA_LIST="homefield Stopped" STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]' bash "$CASE_DIR/tool/bin/homefield" --instance homefield update 2>&1 </dev/null)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+calls="$(cat "$CALL_LOG")"
+record "explicit --instance on a stopped VM: exit 0, not started, tool updates" "0/yes/yes/no/yes" "$rc/$(has "$out" "not starting it")/$(has "$ref_after" "ref=v0.5.4")/$(has "$calls" "NEW_HF:--instance homefield upgrade")/$(has "$out" "updated homefield to v0.5.4")"
+
+# 22. Rollback re-provisions the VMs the run already upgraded (#330)
+STUB_OLD_UP=1 STUB_OLD_DG=1 setup_env rollback_partial
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+mkdir -p "$CASE_DIR/home/.lima/second"
+printf '# Lima VM for the local GitHub Actions runner.\n' >"$CASE_DIR/home/.lima/second/lima.yaml"
+TAR_PART="$TMP/part.tar.gz"
+part_stage="$TMP/pkg-part"
+rm -rf "$part_stage"
+mkdir -p "$part_stage/homefield-${BBB}/bin" "$part_stage/homefield-${BBB}/vm"
+touch "$part_stage/homefield-${BBB}/vm/lima.yaml" "$part_stage/homefield-${BBB}/vm/provision.sh"
+cat >"$part_stage/homefield-${BBB}/bin/homefield" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "NEW_HF:$*" >>"${UPD_CALL_LOG:?}"
+case "$*" in
+  *"--instance second upgrade"*) exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x "$part_stage/homefield-${BBB}/bin/homefield"
+tar -czf "$TAR_PART" -C "$part_stage" "homefield-${BBB}"
+STUB_TARBALL="$TAR_PART"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_LIMA_LIST=$'homefield Running\nsecond Running'
+STUB_JOB_RC=1
+out="$(run_update)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+calls="$(cat "$CALL_LOG")"
+record "partial upgrade failure: rolls back and re-provisions the already-upgraded VM" "nonzero/yes/yes/yes/yes" "$(nonzero "$rc")/$(has "$out" "rolled back to v0.5.3")/$(has "$ref_after" "ref=v0.5.3")/$(has "$calls" "OLD_UPGRADE:homefield:")/$(has "$calls" "NEW_HF:--instance homefield upgrade")"
+record "partial upgrade failure: the second VM's failed upgrade is not re-run, both are diagnosed" "yes/no/yes/yes" "$(has "$calls" "NEW_HF:--instance second upgrade")/$(has "$calls" "OLD_UPGRADE:second:")/$(has "$calls" "OLD_DIAGNOSE:homefield:")/$(has "$calls" "OLD_DIAGNOSE:second:")"
+record "partial upgrade failure: the scale lock is released on the die path" "no" "$([ -d "$CASE_DIR/state/route-watcher/scale.lock" ] && echo yes || echo no)"
+
+# 23. A live sleep/wake watcher run stands update down (#330)
+setup_env watcher_running
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_JOB_RC=1
+mkdir -p "$CASE_DIR/state/route-watcher"
+printf 'pid=%s\nstarted=%s\n' "$$" "$(date +%s)" >"$CASE_DIR/state/route-watcher/running"
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=30000 run_update --auto)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+record "watcher running: auto skips with exit 0 and leaves the tool untouched" "0/yes/yes" "$rc/$(has "$out" "auto-update: skipping; the sleep/wake watcher is running")/$(has "$ref_after" "ref=v0.5.3")"
+out="$(run_update)"; rc=$?
+record "watcher running: a manual update refuses with a nonzero exit" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" "the sleep/wake watcher is running")"
+
+# 24. A fleet watch tick holding the scale lock stands update down (#330)
+setup_env scale_lock_held
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_JOB_RC=1
+mkdir -p "$CASE_DIR/state/route-watcher/scale.lock"
+printf '%s\n' "$$" >"$CASE_DIR/state/route-watcher/scale.lock/pid"
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=31000 run_update --auto)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+record "scale lock held: auto skips with exit 0 and leaves the tool untouched" "0/yes/yes" "$rc/$(has "$out" "auto-update: skipping; a fleet watch tick holds the scale lock")/$(has "$ref_after" "ref=v0.5.3")"
+out="$(run_update)"; rc=$?
+record "scale lock held: a manual update refuses with a nonzero exit" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" "a fleet watch tick holds the scale lock")"
+
+# 25. Loaded daemon LaunchAgents are reloaded after the swap (#330)
+setup_env daemon_reload
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_JOB_RC=1
+mkdir -p "$CASE_DIR/launch_agents"
+: >"$CASE_DIR/launch_agents/com.homefield.route-watcher.plist"
+: >"$CASE_DIR/launch_agents/com.homefield.webhook.plist"
+out="$(run_update)"; rc=$?
+calls="$(cat "$CALL_LOG")"
+rw_plist="$CASE_DIR/launch_agents/com.homefield.route-watcher.plist"
+wh_plist="$CASE_DIR/launch_agents/com.homefield.webhook.plist"
+record "loaded daemon agents are unloaded and reloaded after the swap" "0/yes/yes/yes/yes" "$rc/$(has "$calls" "LAUNCHCTL:unload -w ${rw_plist}")/$(has "$calls" "LAUNCHCTL:load -w ${rw_plist}")/$(has "$calls" "LAUNCHCTL:unload -w ${wh_plist}")/$(has "$calls" "LAUNCHCTL:load -w ${wh_plist}")"
+record "a successful update releases the scale lock" "no" "$([ -d "$CASE_DIR/state/route-watcher/scale.lock" ] && echo yes || echo no)"
+
+# 26. --auto: a busy skip is not recorded, so the next tick retries within the interval (#330)
+setup_env auto_busy_retries
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_JOB_RC=0
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=40000 run_update --auto)"; rc=$?
+record "auto busy: skips with exit 0 and records no last_check" "0/yes/no" "$rc/$(has "$out" "auto-update: skipping; a job is running")/$([ -f "$CASE_DIR/state/update-check.state" ] && echo yes || echo no)"
+STUB_JOB_RC=1
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=46000 run_update --auto)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+record "auto busy: the next tick inside the interval applies the update" "0/yes/yes" "$rc/$(has "$out" "updated homefield to v0.5.4")/$(has "$ref_after" "ref=v0.5.4")"
+
+# 27. --auto: a fire slightly inside the interval still checks (launchd jitter, #330)
+setup_env auto_jitter
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=50000 run_update --auto)"; rc=$?
+record "auto jitter: the first run checks and reports" "0/yes" "$rc/$(has "$out" "update available: v0.5.4")"
+out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=53599 run_update --auto)"; rc=$?
+record "auto jitter: a run 1s inside the interval still checks" "0/yes" "$rc/$(has "$out" "update available: v0.5.4")"
+out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=55000 run_update --auto)"; rc=$?
+record "auto jitter: a run well inside the interval still skips" "0/yes" "$rc/$(has "$out" "checked recently")"
 
 summary

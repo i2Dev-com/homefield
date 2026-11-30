@@ -7,23 +7,60 @@ UPD_AUTO=0
 UPD_SCHEDULE=""
 UPD_WORK=""
 UPD_SWAPPED=0
+# VMs the run has already upgraded to the new commit: a failure on a later VM
+# rolls the tool back, and these go back to the old commit with it (#330).
+UPD_UPGRADED=()
 
-# update_cleanup: restores the backup if interrupted mid-transaction, and
-# removes the staging dir only when no un-restored backup remains.
+# update_cleanup: restores the backup if interrupted mid-transaction, removes
+# the staging dir only when no un-restored backup remains, and releases the
+# scale lock on every exit path — the trap is set right after the lock is
+# taken, so a die cannot leave the scaler locked out (#330).
 update_cleanup() {
-  [ -n "$UPD_WORK" ] && [ -d "$UPD_WORK" ] || return 0
-  if [ "$UPD_SWAPPED" = 1 ] && [ -d "$UPD_WORK/backup" ]; then
-    echo "homefield: update interrupted; restoring previous copy from ${UPD_WORK}/backup" >&2
-    if [ -e "$ROOT" ]; then
-      mv "$ROOT" "$UPD_WORK/failed" 2>/dev/null || true
+  if [ -n "$UPD_WORK" ] && [ -d "$UPD_WORK" ]; then
+    if [ "$UPD_SWAPPED" = 1 ] && [ -d "$UPD_WORK/backup" ]; then
+      echo "homefield: update interrupted; restoring previous copy from ${UPD_WORK}/backup" >&2
+      if [ -e "$ROOT" ]; then
+        mv "$ROOT" "$UPD_WORK/failed" 2>/dev/null || true
+      fi
+      if ! mv "$UPD_WORK/backup" "$ROOT" 2>/dev/null; then
+        echo "homefield: could not restore ${ROOT}; backup preserved at ${UPD_WORK}/backup" >&2
+        scale_tick_lock_release || true
+        return 0
+      fi
+      UPD_SWAPPED=0
+      update_daemons_reload
     fi
-    if ! mv "$UPD_WORK/backup" "$ROOT" 2>/dev/null; then
-      echo "homefield: could not restore ${ROOT}; backup preserved at ${UPD_WORK}/backup" >&2
-      return 0
-    fi
-    UPD_SWAPPED=0
+    rm -rf "$UPD_WORK"
   fi
-  rm -rf "$UPD_WORK"
+  scale_tick_lock_release || true
+}
+
+# update_daemons_reload: restart the LaunchAgents that run code out of $ROOT —
+# the sleep/wake watcher's Python helper and the webhook receiver — so a
+# daemon that predates the swap does not keep executing the old tree while
+# the binaries it spawns are new. Only an agent launchd has loaded is
+# touched, and a failed reload is a warning, not a failure: the daemon keeps
+# the old code until its next restart, and the update itself has already
+# been verified by the time this runs after a rollback. The update schedule's
+# own agent (com.homefield.update) is never touched: launchd starts it fresh
+# per interval, and unloading it could kill the running update.
+update_daemons_reload() {
+  local label plist
+  command -v launchctl >/dev/null 2>&1 || return 0
+  for label in com.homefield.route-watcher com.homefield.webhook; do
+    case "$label" in
+      com.homefield.route-watcher) plist="$(route_watcher_plist_path)" ;;
+      com.homefield.webhook) plist="$(webhook_plist_path)" ;;
+    esac
+    [ -f "$plist" ] || continue
+    launchctl list "$label" >/dev/null 2>&1 || continue
+    launchctl unload -w "$plist" 2>/dev/null || true
+    if launchctl load -w "$plist"; then
+      log "reloaded the ${label} LaunchAgent"
+    else
+      echo "homefield: update: could not reload the ${label} LaunchAgent; it keeps the pre-update code until its next restart" >&2
+    fi
+  done
 }
 
 # update_parse_args: parses --check, --allow-minor, --auto, and --schedule.
@@ -207,7 +244,13 @@ update_resolve() {
   UPD_TARGET_COMMIT="$current"
 }
 
-# update_collect_vms: populates UPD_VMS with target VM names.
+# update_collect_vms: populates UPD_VMS with the VMs to upgrade and verify —
+# the Running ones only (#330). A Stopped VM is never started by update:
+# waking a scale-to-zero dark or manually stopped VM for a tool update is not
+# update's call (its next start, or a demand wake, brings it up; upgrade it
+# while it runs). The upgrade loop and the verify loop both iterate
+# UPD_VMS, so filtering here covers both. A VM Lima cannot be asked about
+# fails the update before anything changes.
 UPD_VMS=()
 update_collect_vms() {
   UPD_VMS=()
@@ -216,19 +259,42 @@ update_collect_vms() {
     st="$(vm_status)" || rc=$?
     [ "$rc" -lt 2 ] || die "update: could not check status of VM ${INSTANCE}"
     [ -n "$st" ] || die "no VM ${INSTANCE}; run bin/homefield install"
+    if [ "$st" != "Running" ]; then
+      log "update: VM ${INSTANCE} is ${st}; not starting it — upgrade it while it runs (bin/homefield --instance ${INSTANCE} upgrade)"
+      return 0
+    fi
     UPD_VMS=("$INSTANCE")
     return 0
   fi
-  local list="" name
+  local list="" name vm st rc=0
   if ! list="$(vm_instances)"; then
     if command -v limactl >/dev/null 2>&1; then
       die "update: could not list Lima VMs"
     fi
     return 0
   fi
+  local vms=()
   while IFS= read -r name; do
-    [ -z "$name" ] || UPD_VMS+=("$name")
+    [ -z "$name" ] || vms+=("$name")
   done <<<"$list"
+  for vm in ${vms[@]+"${vms[@]}"}; do
+    rc=0
+    st="$(vm_status_of "$vm")" || rc=$?
+    if [ "$rc" -ge 2 ]; then
+      die "update: could not check status of VM ${vm}"
+    fi
+    if [ -z "$st" ]; then
+      # Listed, then gone between the list and the status read: nothing to
+      # upgrade, and not a reason to fail the others.
+      log "update: VM ${vm} is gone; skipping it"
+      continue
+    fi
+    if [ "$st" != "Running" ]; then
+      log "update: VM ${vm} is ${st}; not starting it — upgrade it while it runs"
+      continue
+    fi
+    UPD_VMS+=("$vm")
+  done
 }
 
 # update_check_idle: fails closed if any target VM is running a job or cannot
@@ -268,21 +334,37 @@ update_stage() {
   UPD_TARGET_COMMIT="$commit"
 }
 
-# update_rollback <backup_dir> <work_dir>: restores the previous tool copy and
-# re-verifies every target VM with diagnose.
+# update_rollback <backup_dir> <work_dir>: restores the previous tool copy,
+# puts the LaunchAgents back on it, re-provisions every VM the run already
+# upgraded to the new commit, and re-verifies every target VM with diagnose.
 update_rollback() {
-  local backup="$1" work="$2" vm verify_rc=0
+  local backup="$1" work="$2" vm verify_rc=0 restore_rc=0
   log "update: rolling back to ${UPD_REF}${UPD_COMMIT:+ (${UPD_COMMIT:0:7})}"
   if [ -e "$ROOT" ]; then
     mv "$ROOT" "$work/failed" || true
   fi
   mv "$backup" "$ROOT" || die "update: rollback failed: could not restore ${ROOT} from ${backup}"
   UPD_SWAPPED=0
+  update_daemons_reload
+  # A VM the run already upgraded carries the new commit; the restored tool's
+  # upgrade provisions the old one back onto it — the same way the run
+  # upgraded it. One that cannot be restored stays on the new commit and is
+  # reported, not hidden (#330).
+  for vm in ${UPD_UPGRADED[@]+"${UPD_UPGRADED[@]}"}; do
+    log "update: restoring VM ${vm} to ${UPD_REF}"
+    if ! "${BASH:-bash}" "$ROOT/bin/homefield" ${COLOR_ARG:+"$COLOR_ARG"} --instance "$vm" upgrade </dev/null; then
+      echo "homefield: update: could not restore VM ${vm} to ${UPD_REF}; it stays on the newer commit — run bin/homefield --instance ${vm} upgrade when it is idle" >&2
+      restore_rc=1
+    fi
+  done
   for vm in ${UPD_VMS[@]+"${UPD_VMS[@]}"}; do
     if ! "${BASH:-bash}" "$ROOT/bin/homefield" ${COLOR_ARG:+"$COLOR_ARG"} --instance "$vm" diagnose </dev/null; then
       verify_rc=1
     fi
   done
+  if [ "$restore_rc" != 0 ]; then
+    die "update: rolled back the tool, but at least one already-upgraded VM could not be restored to ${UPD_REF}"
+  fi
   if [ "$verify_rc" != 0 ]; then
     die "update: rolled back tool, but post-rollback diagnose failed on at least one VM"
   fi
@@ -339,6 +421,15 @@ update_write_last_check() {
   mv "$tmp" "$f"
 }
 
+# update_auto_record <now>: marks an auto run's check cycle as complete, so
+# the interval gate counts it (#330). A run that ended before its check
+# completed — a network failure, or a VM too busy to ask — is never recorded:
+# the next tick retries instead of waiting out the whole interval.
+update_auto_record() {
+  [ "$UPD_AUTO" = 1 ] || return 0
+  update_write_last_check "$1"
+}
+
 update_plist_path() {
   printf '%s/com.homefield.update.plist' "${HOMEFIELD_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 }
@@ -354,6 +445,9 @@ update_schedule() {
     install)
       interval="$(update_interval)"
       [ "$interval" -gt 0 ] || die "update: HOMEFIELD_UPDATE_INTERVAL must be > 0 to install a schedule"
+      # StartInterval fires can land early (launchd jitter); cmd_update's
+      # auto gate tolerates a tenth of the interval, so a jittery fire is not
+      # skipped — the two must stay in agreement (see #330).
       if [ -n "${HOMEFIELD_AUTO_UPDATE:-}" ]; then
         auto_mode="$(update_auto_mode)"
       else
@@ -437,6 +531,9 @@ EOF
 }
 
 cmd_update() {
+  # now/last/elapsed/slack serve the --auto gate; declared here so the
+  # record calls below can pass "$now" in a manual run too (set -u).
+  local auto_mode="" interval="" now="" last="" elapsed=0 slack=0
   update_parse_args "$@"
   if [ -n "$UPD_SCHEDULE" ]; then
     update_schedule "$UPD_SCHEDULE"
@@ -444,7 +541,6 @@ cmd_update() {
   fi
 
   if [ "$UPD_AUTO" = 1 ]; then
-    local auto_mode="" interval="" now="" last="" elapsed=0
     auto_mode="$(update_auto_mode)"
     if [ "$auto_mode" = "off" ]; then
       log "auto-update is disabled (HOMEFIELD_AUTO_UPDATE=off)"
@@ -459,12 +555,19 @@ cmd_update() {
     last="$(update_read_last_check)"
     if [ -n "$last" ] && [ "$now" -ge "$last" ]; then
       elapsed=$((now - last))
-      if [ "$elapsed" -lt "$interval" ]; then
+      # launchd's StartInterval fires can land early (jitter), so the gate
+      # compares against the interval minus a tenth of it: a run a few
+      # seconds inside the interval is on schedule, not early — skipping it
+      # would skip every other cycle (#330).
+      slack=$((interval / 10))
+      if [ "$elapsed" -lt $((interval - slack)) ]; then
         log "auto-update: checked recently; next check in $((interval - elapsed))s"
         return 0
       fi
     fi
-    update_write_last_check "$now"
+    # last_check is written when the check cycle completes, not here: a run
+    # that finds a busy VM, or fails before it asked anything, must be
+    # retried on the next tick, not deferred a full interval (#330).
     if [ "$auto_mode" = "notify" ]; then
       UPD_CHECK=1
     elif [ "${HOMEFIELD_AUTO_UPDATE_MINOR:-0}" = "1" ]; then
@@ -478,20 +581,24 @@ cmd_update() {
   case "$UPD_STATUS" in
     fixed)
       log "installed at a fixed commit (${UPD_COMMIT:0:7}), so there is no ref to update"
+      update_auto_record "$now"
       return 0
       ;;
     up-to-date)
       log "homefield is up to date (${UPD_REF}${UPD_COMMIT:+ (${UPD_COMMIT:0:7})})"
+      update_auto_record "$now"
       return 0
       ;;
     minor-blocked)
       log "warning: ${UPD_TARGET_REF} is a minor/major bump from ${UPD_REF} and may include breaking routing-guard changes; read CHANGELOG.md"
       if [ "$UPD_CHECK" = 1 ]; then
         log "pass --allow-minor to apply ${UPD_TARGET_REF}"
+        update_auto_record "$now"
         return 0
       fi
       if [ "$UPD_AUTO" = 1 ]; then
         log "auto-update: skipping ${UPD_TARGET_REF} (set HOMEFIELD_AUTO_UPDATE_MINOR=1 to allow minor/major bumps)"
+        update_auto_record "$now"
         return 0
       fi
       die "update: refusing minor/major bump ${UPD_TARGET_REF} without --allow-minor"
@@ -511,26 +618,61 @@ cmd_update() {
     else
       log "update available: ${UPD_TARGET_REF} (installed: ${UPD_REF})"
     fi
+    update_auto_record "$now"
     return 0
   fi
+
+  # The watcher's sleep/wake runs and the demand scaler's tick also stop and
+  # start VMs; update must not interleave with either (#330). A live watcher
+  # run stands update down outright, and the tick's scale.lock excludes the
+  # two: taken for the whole apply and released on every exit path (the trap
+  # goes up right after the lock, so a die cannot leak it).
+  if route_watcher_is_running; then
+    if [ "$UPD_AUTO" = 1 ]; then
+      log "auto-update: skipping; the sleep/wake watcher is running"
+      return 0
+    fi
+    die "update: the sleep/wake watcher is running; retry when it is done (bin/homefield route-watch status)"
+  fi
+  if ! scale_tick_lock_acquire; then
+    if [ "$UPD_AUTO" = 1 ]; then
+      log "auto-update: skipping; a fleet watch tick holds the scale lock"
+      return 0
+    fi
+    die "update: a fleet watch tick holds the scale lock; retry when it is done"
+  fi
+  trap update_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   update_collect_vms
   local idle_rc=0
   update_check_idle || idle_rc=$?
   if [ "$idle_rc" = 10 ]; then
+    update_cleanup
+    UPD_WORK=""
+    trap - EXIT INT TERM
     return 0
   elif [ "$idle_rc" != 0 ]; then
     return "$idle_rc"
   fi
 
-  trap update_cleanup EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
   UPD_WORK="$(mktemp -d "$(dirname "$ROOT")/.homefield-update.XXXXXX")"
   update_fetch_tarball "$UPD_REPO" "$UPD_TARGET_REF" "$UPD_WORK/homefield.tar.gz"
   update_stage "$UPD_REPO" "$UPD_TARGET_REF" "$UPD_WORK/homefield.tar.gz" "$UPD_WORK/new"
 
-  # Re-check idle gate right before swapping and stopping any runner.
+  # Re-check the watcher and the idle gate right before swapping and stopping
+  # any runner: a watcher run, or a job, can have started during the download.
+  if route_watcher_is_running; then
+    update_cleanup
+    UPD_WORK=""
+    trap - EXIT INT TERM
+    if [ "$UPD_AUTO" = 1 ]; then
+      log "auto-update: skipping; the sleep/wake watcher is running"
+      return 0
+    fi
+    die "update: the sleep/wake watcher is running; retry when it is done"
+  fi
   idle_rc=0
   update_check_idle || idle_rc=$?
   if [ "$idle_rc" = 10 ]; then
@@ -542,12 +684,21 @@ cmd_update() {
     return "$idle_rc"
   fi
 
+  # The check cycle is complete: the network answered and every VM was asked.
+  # Recorded from here, the run counts for the interval gate even if the
+  # apply itself fails and rolls back (#330).
+  update_auto_record "$now"
+
   mv "$ROOT" "$UPD_WORK/backup"
   if ! mv "$UPD_WORK/new" "$ROOT"; then
     mv "$UPD_WORK/backup" "$ROOT" || true
     die "update: could not move new copy into ${ROOT}"
   fi
   UPD_SWAPPED=1
+  # The daemons run code out of $ROOT; restart the loaded ones so they do not
+  # keep the old tree while the binaries they spawn are new. The scale lock
+  # is held, so no scaler tick can be mid-flight inside a restarted watcher.
+  update_daemons_reload
 
   local vm
   for vm in ${UPD_VMS[@]+"${UPD_VMS[@]}"}; do
@@ -556,6 +707,7 @@ cmd_update() {
       update_rollback "$UPD_WORK/backup" "$UPD_WORK"
       die "update: upgrade failed on ${vm}; rolled back to ${UPD_REF}"
     fi
+    UPD_UPGRADED+=("$vm")
   done
 
   for vm in ${UPD_VMS[@]+"${UPD_VMS[@]}"}; do

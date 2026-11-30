@@ -11,6 +11,31 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
+- Fixed: `homefield update` coordinates with the sleep/wake watcher and the
+  demand scaler, never starts Stopped VMs, rolls VM upgrades back completely,
+  and no longer defers an auto-update retry by a whole interval (#330).
+  Four bugs from a read-only audit of `bin/cmd-update.sh`: (1) `update` never
+  acquired `scale.lock`, never checked `route_watcher_is_running`, and never
+  reloaded the running `com.homefield.route-watcher` / `com.homefield.webhook`
+  LaunchAgents after swapping `$ROOT` — the Python daemons kept executing the
+  old tree while spawning newly updated binaries, with a brief `ENOENT` window
+  during the two-step `mv`. `update` now stands down while a watcher run is
+  live or a tick holds the scale lock (auto: a logged skip; manual: a refusal
+  naming the holder), holds the lock for the whole apply and releases it on
+  every exit path, and reloads the loaded daemon agents after the swap and
+  again after a rollback. (2) `update` upgraded Stopped VMs too, waking
+  scale-to-zero dark and manually stopped VMs via `ensure_vm` and rolling back
+  the entire tool update when one could not be upgraded; Stopped VMs are now
+  skipped, never started, with a log line naming each one. (3) When upgrading
+  multiple VMs failed partway, the rollback restored `$ROOT` but left the
+  earlier VMs on the newer commit; the rollback now re-provisions every VM the
+  run already upgraded back to the previous release with the restored tool,
+  and reports any VM it could not restore instead of hiding it. (4) `--auto`
+  wrote `last_check` before the network and idle checks, so a busy VM deferred
+  the next retry by the entire interval, and `StartInterval` jitter (a fire
+  seconds early) skipped every other cycle; `last_check` is now written when
+  a check cycle completes, a skipped run is retried on the next tick, and the
+  gate tolerates a tenth of the interval of jitter.
 - Fixed: `webhook connect`, `report` and `cost` now reach the GitHub host the
   runner is registered at (#329). Their `gh api` calls took no `--hostname`
   and ignored `HOMEFIELD_GITHUB_HOST`, so on a GitHub Enterprise Server or

@@ -88,9 +88,18 @@ and every idle VM in one step:
 - Git checkouts (`git pull`) and Homebrew installs (`brew upgrade homefield` +
   `homefield upgrade`) are refused by `homefield update`.
 - On any `upgrade`, `diagnose`, or interruption failure after swapping the host
-  tool, `homefield update` restores the previous host tool copy and re-verifies
-  with `homefield diagnose` (host-tool rollback does not undo guest-side
-  provisioning changes already applied).
+  tool, `homefield update` restores the previous host tool copy, re-provisions
+  the VMs the run already upgraded back to the previous release, and
+  re-verifies with `homefield diagnose`.
+- `update` never interleaves with the sleep/wake watcher or the demand scaler:
+  it stands down while a watcher run is live or a fleet watch tick holds the
+  scale lock, and holds that lock for the whole apply (releasing it on every
+  exit, failures included). After swapping the host tool it reloads the loaded
+  `com.homefield.route-watcher` and `com.homefield.webhook` LaunchAgents, so
+  the daemons run the new code instead of the tree they started from.
+- Stopped VMs are never started by `update`: they are skipped (their upgrade
+  waits until they run again), so a scale-to-zero dark or manually stopped VM
+  is not woken for a tool update.
 - For scheduled checks or opt-in auto-updates, `homefield update --schedule install`
   installs a macOS LaunchAgent (`com.homefield.update`, every
   `HOMEFIELD_UPDATE_INTERVAL` seconds, default `21600` = 6h) running
@@ -98,7 +107,11 @@ and every idle VM in one step:
   and `notify` when installing the schedule; set `HOMEFIELD_AUTO_UPDATE=patch`
   to auto-apply patch bumps while idle, and `HOMEFIELD_AUTO_UPDATE_MINOR=1` to
   also allow minor/major bumps). Busy VMs and un-opted minor bumps skip cleanly
-  until the next cycle. Use `--schedule status` / `--schedule remove` to inspect
+  until the next cycle, and a skipped run does not count as a check: the next
+  LaunchAgent run retries instead of waiting out the whole interval. The
+  interval gate tolerates launchd's `StartInterval` jitter (a fire slightly
+  inside the interval still checks, so jitter does not skip every other
+  cycle). Use `--schedule status` / `--schedule remove` to inspect
   or uninstall it.
 
 1. **Homebrew and `gh` login.** Missing Lima or `gh`, or a logged-out `gh`:
