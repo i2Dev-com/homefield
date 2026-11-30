@@ -27,12 +27,17 @@ webhook_tunnel_name() { printf '%s' "${HOMEFIELD_WEBHOOK_TUNNEL:-homefield-webho
 # webhook_tunnel_id <name>: the tunnel's UUID, from cloudflared's own list
 # (the credentials file is named after it: ~/.cloudflared/<id>.json). Empty
 # when the tunnel does not exist yet. The name is the one the caller means:
-# setup looks up the name it is setting up, status the installed one.
+# setup looks up the name it is setting up, status the installed one. The
+# list is captured and its status checked before jq runs on it: a
+# `cloudflared | jq | head -1` pipe under set -o pipefail fails silently —
+# head's early exit SIGPIPEs the producer, and a cloudflared failure reads
+# as an empty list and aborts the caller with no output (#329). jq picks the
+# first match itself, so no head is needed.
 webhook_tunnel_id() {
-  local name="${1:-}"
+  local name="${1:-}" list
   [ -n "$name" ] || name="$(webhook_installed_tunnel)"
-  cloudflared tunnel list --output json 2>/dev/null |
-    jq -r --arg n "$name" '.[] | select(.name == $n) | .id' | head -1
+  list="$(cloudflared tunnel list --output json 2>/dev/null)" || return 1
+  jq -r --arg n "$name" '[.[] | select(.name == $n) | .id][0] // empty' <<<"$list"
 }
 
 # webhook_installed_tunnel: the tunnel name the installed setup recorded
@@ -52,9 +57,14 @@ webhook_installed_tunnel() {
 }
 
 # webhook_config_get <key>: one KEY=value line from the setup's config file.
+# The matches are captured and the first taken in shell: a `sed | head -1`
+# pipe can SIGPIPE its producer, which set -o pipefail reads as a failure
+# (#329).
 webhook_config_get() {
+  local lines
   [ -f "$(webhook_config_file)" ] || return 1
-  sed -n "s/^$1=//p" "$(webhook_config_file)" | head -1
+  lines="$(sed -n "s/^$1=//p" "$(webhook_config_file)")" || return 1
+  printf '%s' "${lines%%$'\n'*}"
 }
 
 # plist_env <plist> <key>: the value the plist bakes for an environment
@@ -153,10 +163,12 @@ webhook_setup() {
     die "webhook setup: no cloudflared login found ($cert); run 'cloudflared tunnel login' first (a browser approves the zone)"
 
   tunnel="$(webhook_tunnel_name)"
-  id="$(webhook_tunnel_id "$tunnel")"
+  id="$(webhook_tunnel_id "$tunnel")" ||
+    die "webhook setup: 'cloudflared tunnel list' failed; run it to see why"
   if [ -z "$id" ]; then
     cloudflared tunnel create "$tunnel" || die "webhook setup: could not create the tunnel '$tunnel'"
-    id="$(webhook_tunnel_id "$tunnel")"
+    id="$(webhook_tunnel_id "$tunnel")" ||
+      die "webhook setup: 'cloudflared tunnel list' failed; run it to see why"
     [ -n "$id" ] || die "webhook setup: tunnel '$tunnel' created but not listed; check 'cloudflared tunnel list'"
   fi
   creds="$HOME/.cloudflared/$id.json"
@@ -321,12 +333,22 @@ webhook_connect() {
     */*) ;;
     *) die "webhook connect: expected owner/repo, got: $repo" ;;
   esac
-  local url secret body hook_id
+  local url secret body hook_id host hooks
   url="$(webhook_url)" || die "webhook connect: no setup config; run 'homefield webhook setup --hostname <fqdn>' first"
   secret="$(webhook_secret_file)"
   [ -s "$secret" ] || die "webhook connect: no webhook secret; run 'homefield webhook setup' first"
 
-  hook_id="$(gh api "repos/$repo/hooks" --paginate --jq ".[] | select(.config.url == \"$url\") | .id" 2>/dev/null | head -1)"
+  # The host follows HOMEFIELD_GITHUB_HOST (github.com by default), the same
+  # rule every other gh call takes (--hostname, or the [HOST/]OWNER/REPO
+  # form): the webhook must land on the host the runner is registered at,
+  # not gh's ambient GH_HOST (#329). The list is captured and its status
+  # checked: a `gh api | head -1` pipe under set -o pipefail aborts the
+  # command silently when gh fails or head's early exit SIGPIPEs the
+  # paginated gh, and 2>/dev/null hid gh's reason (#329).
+  host="$(github_host)"
+  hooks="$(gh api "repos/$repo/hooks" --paginate --hostname "$host" --jq ".[] | select(.config.url == \"$url\") | .id")" ||
+    die "webhook connect: could not list the hooks on $repo (gh failed; check its auth and the repo admin scope)"
+  hook_id="${hooks%%$'\n'*}"
 
   # The secret reaches GitHub through the request body, built from the
   # secret file by python3 — never a command line (ps), never the
@@ -358,7 +380,7 @@ PY
     # secret and subscription instead of treating the URL match as
     # sufficient — a remove + re-setup rotates the secret, and GitHub
     # signing deliveries with the old one would 403 every one of them.
-    if ! gh api "repos/$repo/hooks/$hook_id" -X PATCH --input "$body" --jq .id >/dev/null 2>&1; then
+    if ! gh api "repos/$repo/hooks/$hook_id" --hostname "$host" -X PATCH --input "$body" --jq .id >/dev/null 2>&1; then
       die "webhook connect: could not refresh the webhook on $repo (hook $hook_id; gh failed)"
     fi
     rm -f "$body"
@@ -367,7 +389,7 @@ PY
     return 0
   fi
 
-  if ! hook_id="$(gh api "repos/$repo/hooks" --input "$body" --jq .id 2>/dev/null)"; then
+  if ! hook_id="$(gh api "repos/$repo/hooks" --hostname "$host" --input "$body" --jq .id 2>/dev/null)"; then
     die "webhook connect: could not create the webhook on $repo (gh failed; check its auth and the repo admin scope)"
   fi
   rm -f "$body"

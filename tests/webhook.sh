@@ -59,6 +59,10 @@ cat > "$TMP/bin/cloudflared" <<'EOF'
 printf '%s\n' "$*" >> "${CALLS_CLOUDFLARED:?}"
 case "$*" in
   "tunnel list --output json")
+    if [ "${CF_LIST_FAIL:-}" = 1 ]; then
+      printf 'cloudflared: cannot list tunnels\n' >&2
+      exit 1
+    fi
     if [ "${CF_CREATE_THEN_LIST:-}" = 1 ] && [ ! -f "${CF_MARKER:?}" ]; then
       printf '%s' "[]"
     else
@@ -709,7 +713,12 @@ case "$*" in
           exit 1
         fi
         [ -n "$hook" ] && printf '%s' "$hook" || printf '%s' "4242" ;;
-      *) printf '%s' "${GH_HOOKS_JSON:-[]}" | jq -r "${expr:-.}" 2>/dev/null ;;
+      *)
+        if [ "${GH_LIST_FAIL:-}" = 1 ]; then
+          printf 'gh: HTTP 502\n' >&2
+          exit 1
+        fi
+        printf '%s' "${GH_HOOKS_JSON:-[]}" | jq -r "${expr:-.}" 2>/dev/null ;;
     esac ;;
 esac
 exit 0
@@ -734,8 +743,10 @@ run() {
     CF_LIST_JSON="${CF_LIST_JSON:-}" CF_CREATE_THEN_LIST="${CF_CREATE_THEN_LIST:-}" \
     CF_CREATE_FAIL="${CF_CREATE_FAIL:-}" CF_ROUTE_FAIL="${CF_ROUTE_FAIL:-}" \
     CF_ROUTE_ERR="${CF_ROUTE_ERR:-}" CF_DELETE_FAIL="${CF_DELETE_FAIL:-}" \
+    CF_LIST_FAIL="${CF_LIST_FAIL:-}" \
     GH_HOOKS_JSON="${GH_HOOKS_JSON:-}" GH_BODY_OUT="${GH_BODY_OUT:-}" \
-    GH_PATCH_FAIL="${GH_PATCH_FAIL:-}" \
+    GH_PATCH_FAIL="${GH_PATCH_FAIL:-}" GH_LIST_FAIL="${GH_LIST_FAIL:-}" \
+    HOMEFIELD_GITHUB_HOST="${HOMEFIELD_GITHUB_HOST:-}" \
     HOMEFIELD_SCALE_INTERVAL="${HOMEFIELD_SCALE_INTERVAL:-}" HOMEFIELD_SCALE_WAIT="${HOMEFIELD_SCALE_WAIT:-}" \
     HOMEFIELD_SCALE_IDLE="${HOMEFIELD_SCALE_IDLE:-}" HOMEFIELD_SCALE_MAX="${HOMEFIELD_SCALE_MAX:-}" \
     HOMEFIELD_SCALE_ZERO="${HOMEFIELD_SCALE_ZERO:-}" HOMEFIELD_SCALE_TICK_BUDGET="${HOMEFIELD_SCALE_TICK_BUDGET:-}" \
@@ -835,6 +846,18 @@ record "setup: a real route failure is fatal" "nonzero" "$(nonzero $rc)"
 case "$out" in *"zone not found"*) r=yes ;; *) r=no ;; esac
 record "setup: the route failure is shown" "yes" "$r"
 unset CF_ROUTE_FAIL CF_ROUTE_ERR
+
+# a failing tunnel list must be a diagnosed refusal, not a silent
+# pipefail abort: the old `cloudflared tunnel list | jq | head -1`
+# exited 1 with no output under set -euo pipefail, hiding both the
+# cloudflared error and the abort (#329)
+# shellcheck disable=SC2034  # read by the cloudflared stub in the subshell
+CF_LIST_FAIL=1
+out="$(run "$STATE2" setup --hostname webhook.example.com --port 18787)"
+rc=$?
+record "setup: a failing tunnel list is refused" "nonzero" "$(nonzero $rc)"
+record "setup: the refusal names the tunnel list" "yes" "$(has "$out" "'cloudflared tunnel list' failed")"
+unset CF_LIST_FAIL
 
 # a tunnel that does not exist yet is created (the marker records that the
 # tunnel exists, so it must be absent for the create path to run); with no
@@ -1006,6 +1029,29 @@ case "$out" in *"refreshed"*) r=yes ;; *) r=no ;; esac
 record "connect: after a secret rotation, the hook is refreshed" "yes" "$r"
 record "connect: the rotation push carries the new secret, not the old" "yes/no" \
   "$(has "$(cat "$TMP/body.json" 2>/dev/null)" "$(cat "$STATE2/route-watcher/webhook/secret")")/$(has "$(cat "$TMP/body.json" 2>/dev/null)" "$old_secret")"
+
+# the connect's gh calls follow HOMEFIELD_GITHUB_HOST (--hostname), like
+# every other gh call: the webhook must land on the host the runner is
+# registered at, not gh's ambient GH_HOST (#329)
+HOMEFIELD_GITHUB_HOST=ghe.example.com
+out="$(run "$STATE2" connect o/r)"
+rc=$?
+record "connect: a GHE host exits 0" "0" "$rc"
+record "connect: both gh calls carry --hostname <host>" "2" \
+  "$(grep -c -e '--hostname ghe.example.com' "$calls_gh" || true)"
+unset HOMEFIELD_GITHUB_HOST
+
+# a failing hooks list must be a diagnosed refusal, not a silent pipefail
+# abort: the old `gh api ... | head -1` exited 1 with no output under
+# set -euo pipefail, hiding both gh's error and the abort (#329)
+# shellcheck disable=SC2034  # read by the gh stub in the subshell
+GH_LIST_FAIL=1
+out="$(run "$STATE2" connect o/r)"
+rc=$?
+record "connect: a failing hooks list is refused" "nonzero" "$(nonzero $rc)"
+record "connect: the refusal says which repo and why" "yes" \
+  "$(has "$out" 'could not list the hooks on o/r')"
+unset GH_LIST_FAIL
 
 out="$(run "$TMP/state3" connect o/r)"
 record "connect: without setup is refused" "nonzero" "$(nonzero $?)"
