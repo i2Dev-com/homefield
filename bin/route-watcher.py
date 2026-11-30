@@ -141,6 +141,25 @@ def update_hold_active():
     # recycled to something else does not hold the wake.
     return "homefield" in command and " update" in command
 
+
+def _deferred_startup_wake():
+    """Run the startup wake once the update holding it is done.
+
+    Deferring, rather than dropping, the startup wake is what makes the
+    hold race-free: the update removes the marker on every exit, but a
+    watcher that is still starting when the marker goes (python3 and the
+    IOKit registration take longer than an update with no VMs to upgrade)
+    sees no marker and would wake immediately. Polling instead means the
+    wake runs either way, only ever after the transaction. The wait ends
+    on the update's success, failure or die (all remove the marker), and a
+    killed update's marker names a dead pid, which update_hold_active()
+    ignores — so the wait cannot outlive the update that wrote it.
+    """
+    while update_hold_active():
+        time.sleep(0.5)
+    log("route-watcher: the update is done; running the deferred startup wake")
+    start_wake()
+
 IOKit = ctypes.cdll.LoadLibrary(ctypes.util.find_library("IOKit"))
 CF = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
 
@@ -574,11 +593,14 @@ def main():
     # sleep notification if the Mac goes back under immediately — unless a
     # `homefield update` is mid-transaction (update_hold_active): its
     # reload restarts this agent, and the startup wake would start a
-    # stopped VM the update just chose to leave dark. A real power-event
-    # wake below is not held: a Mac waking during an update still gets its
-    # VMs back.
+    # stopped VM the update just chose to leave dark. The wake is deferred
+    # until the update's transaction completes, not dropped, so the
+    # marker's removal cannot be missed by an agent still starting (see
+    # _deferred_startup_wake). A real power-event wake below is not held:
+    # a Mac waking during an update still gets its VMs back.
     if update_hold_active():
-        log("route-watcher: a homefield update is in progress; not running the startup wake")
+        log("route-watcher: a homefield update is in progress; deferring the startup wake until it finishes")
+        threading.Thread(target=_deferred_startup_wake, daemon=True).start()
     else:
         start_wake()
     # The demand scaler's loop (#291): one tick per interval, in a thread of

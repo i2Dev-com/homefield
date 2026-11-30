@@ -28,10 +28,16 @@ fail, such as a new guard in the routing expression, bumps the minor version
   a stopped VM the update just chose to leave dark, and flipping its routing
   while the upgrade loop is still working (the wake path takes no
   `scale.lock`). The update therefore holds a startup-wake marker for the
-  transaction, carrying its pid: the watcher skips the startup wake while a
-  live update holds it, ignores a marker left behind by a killed update once
-  that pid is gone (and one recycled to a process that is not an update),
-  and answers real power-event wakes as usual — a Mac waking during an
+  transaction, carrying its pid: the watcher defers the startup wake until
+  the marker clears — deferring, not dropping, is what makes it race-free,
+  since a watcher still starting when the marker goes (an update with no
+  VMs to upgrade finishes in milliseconds, well before python3 and the
+  IOKit registration reach the check) would otherwise wake immediately.
+  The wait ends on the update's success, failure or die (all remove the
+  marker), and a marker left behind by a killed update names a dead pid,
+  which the watcher ignores — so it cannot outlive the update that wrote
+  it, and one recycled to a process that is not an update does not hold
+  the wake. Real power-event wakes are not held: a Mac waking during an
   update still gets its VMs back. (2) `update` upgraded Stopped VMs too, waking
   scale-to-zero dark and manually stopped VMs via `ensure_vm` and rolling back
   the entire tool update when one could not be upgraded; Stopped VMs are now

@@ -544,6 +544,33 @@ print("yes" if m.update_hold_active() else "no")
   rm -f "$hold_file"
   r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
   record "watcher: no hold file is not active" "no" "$r"
+  # The startup wake is deferred, not dropped: it runs once the hold clears,
+  # whenever the watcher happened to start — a hold removed before the agent
+  # reached the check cannot be missed. The marker is cleared two seconds in,
+  # while the watcher's poll loop is waiting.
+  ( exec -a "$CASE_DIR/tool/bin/homefield --instance fake update" sleep 30 ) 2>/dev/null &
+  hold_pid=$!
+  printf 'pid=%s\n' "$hold_pid" >"$hold_file"
+  ( sleep 2; rm -f "$hold_file" ) &
+  rm_job=$!
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util, sys, threading, time
+spec = importlib.util.spec_from_file_location('rw', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+ran = []
+m.start_wake = lambda: ran.append(1)
+t = threading.Thread(target=m._deferred_startup_wake, daemon=True)
+t.start()
+time.sleep(1.5)
+held = list(ran)
+t.join(timeout=15)
+print('%s/%s' % ('yes' if not held else 'no', 'yes' if ran else 'no'))
+" "$ROOT/bin/route-watcher.py")"
+  kill "$hold_pid" 2>/dev/null || true
+  wait "$hold_pid" 2>/dev/null
+  wait "$rm_job" 2>/dev/null || true
+  record "watcher: the deferred startup wake waits out the hold and runs after it clears" "yes/yes" "$r"
 else
   echo "  skip watcher startup-wake hold (route-watcher.py needs macOS IOKit)"
 fi
