@@ -162,6 +162,7 @@ run_update() {
     HOMEFIELD_UPDATE_INTERVAL="${HOMEFIELD_UPDATE_INTERVAL:-}" \
     HOMEFIELD_AUTO_UPDATE_MINOR="${HOMEFIELD_AUTO_UPDATE_MINOR:-}" \
     HOMEFIELD_NOW_EPOCH="${HOMEFIELD_NOW_EPOCH:-}" \
+    UPDATE_HOLD_FILE="${UPDATE_HOLD_FILE:-}" \
     STUB_TAGS_JSON="${STUB_TAGS_JSON:-}" \
     STUB_COMMIT_SHA="${STUB_COMMIT_SHA:-}" \
     STUB_CURL_RC="${STUB_CURL_RC:-0}" \
@@ -444,20 +445,38 @@ record "scale lock held: auto skips with exit 0 and leaves the tool untouched" "
 out="$(run_update)"; rc=$?
 record "scale lock held: a manual update refuses with a nonzero exit" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" "a fleet watch tick holds the scale lock")"
 
-# 25. Loaded daemon LaunchAgents are reloaded after the swap (#330)
+# 25. Loaded daemon LaunchAgents are reloaded after the swap (#330), under the
+# watcher's startup-wake hold
 setup_env daemon_reload
 printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
-STUB_TARBALL="$TAR_OK"
+TAR_HOLD="$TMP/hold.tar.gz"
+hold_stage="$TMP/pkg-hold"
+rm -rf "$hold_stage"
+mkdir -p "$hold_stage/homefield-${BBB}/bin" "$hold_stage/homefield-${BBB}/vm"
+touch "$hold_stage/homefield-${BBB}/vm/lima.yaml" "$hold_stage/homefield-${BBB}/vm/provision.sh"
+cat >"$hold_stage/homefield-${BBB}/bin/homefield" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "NEW_HF:$*" >>"${UPD_CALL_LOG:?}"
+if [ -f "${UPDATE_HOLD_FILE:-}" ]; then
+  printf '%s\n' "HOLD:present" >>"${UPD_CALL_LOG:?}"
+fi
+exit 0
+EOF
+chmod +x "$hold_stage/homefield-${BBB}/bin/homefield"
+tar -czf "$TAR_HOLD" -C "$hold_stage" "homefield-${BBB}"
+STUB_TARBALL="$TAR_HOLD"
 STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
 STUB_JOB_RC=1
 mkdir -p "$CASE_DIR/launch_agents"
 : >"$CASE_DIR/launch_agents/com.homefield.route-watcher.plist"
 : >"$CASE_DIR/launch_agents/com.homefield.webhook.plist"
+UPDATE_HOLD_FILE="$CASE_DIR/state/route-watcher/update-hold"
 out="$(run_update)"; rc=$?
 calls="$(cat "$CALL_LOG")"
 rw_plist="$CASE_DIR/launch_agents/com.homefield.route-watcher.plist"
 wh_plist="$CASE_DIR/launch_agents/com.homefield.webhook.plist"
 record "loaded daemon agents are unloaded and reloaded after the swap" "0/yes/yes/yes/yes" "$rc/$(has "$calls" "LAUNCHCTL:unload -w ${rw_plist}")/$(has "$calls" "LAUNCHCTL:load -w ${rw_plist}")/$(has "$calls" "LAUNCHCTL:unload -w ${wh_plist}")/$(has "$calls" "LAUNCHCTL:load -w ${wh_plist}")"
+record "the startup-wake hold is present during the transaction and gone after it" "yes/no" "$(has "$calls" "HOLD:present")/$([ -f "$UPDATE_HOLD_FILE" ] && echo yes || echo no)"
 record "a successful update releases the scale lock" "no" "$([ -d "$CASE_DIR/state/route-watcher/scale.lock" ] && echo yes || echo no)"
 
 # 26. --auto: a busy skip is not recorded, so the next tick retries within the interval (#330)
@@ -483,5 +502,50 @@ out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW
 record "auto jitter: a run 1s inside the interval still checks" "0/yes" "$rc/$(has "$out" "update available: v0.5.4")"
 out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=55000 run_update --auto)"; rc=$?
 record "auto jitter: a run well inside the interval still skips" "0/yes" "$rc/$(has "$out" "checked recently")"
+
+# 28. The watcher's startup wake stands down while an update holds the marker
+# (#330). route-watcher.py is macOS-only (IOKit at import); elsewhere the
+# suite skips this part, the way tests/webhook.sh does.
+if HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util
+spec = importlib.util.spec_from_file_location('rw', '$ROOT/bin/route-watcher.py')
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+" 2>/dev/null; then
+  hold_file="$TMP/state/route-watcher/update-hold"
+  mkdir -p "$TMP/state/route-watcher"
+  hold_py='
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rw", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+print("yes" if m.update_hold_active() else "no")
+'
+  # A live pid whose command line is an update holds the wake.
+  ( exec -a "$CASE_DIR/tool/bin/homefield --instance fake update" sleep 30 ) 2>/dev/null &
+  hold_pid=$!
+  printf 'pid=%s\n' "$hold_pid" >"$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: a hold naming a live update pid is active" "yes" "$r"
+  kill "$hold_pid" 2>/dev/null || true
+  wait "$hold_pid" 2>/dev/null
+  # A dead pid does not hold it: a killed update cannot suppress the next
+  # startup wake for good.
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: a hold naming a dead pid is ignored" "no" "$r"
+  # A live pid that is not an update does not hold it either (a recycled pid).
+  python3 -c 'import time; time.sleep(30)' 2>/dev/null &
+  innocent_pid=$!
+  printf 'pid=%s\n' "$innocent_pid" >"$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: a hold naming a live non-update pid is ignored" "no" "$r"
+  kill "$innocent_pid" 2>/dev/null || true
+  wait "$innocent_pid" 2>/dev/null
+  rm -f "$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: no hold file is not active" "no" "$r"
+else
+  echo "  skip watcher startup-wake hold (route-watcher.py needs macOS IOKit)"
+fi
 
 summary

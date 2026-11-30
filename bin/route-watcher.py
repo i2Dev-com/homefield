@@ -103,6 +103,44 @@ STATE_DIR = os.environ.get("HOMEFIELD_STATE_DIR") or os.path.join(
 )
 WEBHOOK_TICK_PID_FILE = os.path.join(STATE_DIR, "route-watcher", "webhook", "tick.pid")
 
+# `homefield update` reloads this agent mid-transaction; the reload's
+# RunAtLoad start counts as a wake, and the startup wake in main() would
+# start a stopped VM the update just chose to leave dark, and flip its
+# routing while the update's upgrade loop is still working. The update holds
+# this marker for the transaction, with its pid: a marker left behind by a
+# killed update is ignored once that pid is gone, so the suppression cannot
+# outlive the update that wrote it. A recycled pid only counts while its
+# command line is still an update's, the way stop_webhook_tick only kills a
+# process whose command line is the tick's.
+UPDATE_HOLD_FILE = os.path.join(STATE_DIR, "route-watcher", "update-hold")
+
+
+def update_hold_active():
+    """Whether a `homefield update` is mid-transaction (see UPDATE_HOLD_FILE)."""
+    pid = 0
+    try:
+        with open(UPDATE_HOLD_FILE) as f:
+            for line in f:
+                if line.startswith("pid="):
+                    pid = int(line[4:])
+                    break
+    except (OSError, ValueError):
+        return False
+    if not pid:
+        return False
+    try:
+        command = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    # The update's command line is `bin/homefield ... update ...`; a pid
+    # recycled to something else does not hold the wake.
+    return "homefield" in command and " update" in command
+
 IOKit = ctypes.cdll.LoadLibrary(ctypes.util.find_library("IOKit"))
 CF = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
 
@@ -533,8 +571,16 @@ def main():
     CF.CFRunLoopAddSource(CF.CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode)
     # Login or a restart counts as a wake (RunAtLoad): restore what is
     # pending, in its own thread so the run loop below stays free for the
-    # sleep notification if the Mac goes back under immediately.
-    start_wake()
+    # sleep notification if the Mac goes back under immediately — unless a
+    # `homefield update` is mid-transaction (update_hold_active): its
+    # reload restarts this agent, and the startup wake would start a
+    # stopped VM the update just chose to leave dark. A real power-event
+    # wake below is not held: a Mac waking during an update still gets its
+    # VMs back.
+    if update_hold_active():
+        log("route-watcher: a homefield update is in progress; not running the startup wake")
+    else:
+        start_wake()
     # The demand scaler's loop (#291): one tick per interval, in a thread of
     # its own (a tick can take minutes and must never keep the run loop from
     # the next power event).

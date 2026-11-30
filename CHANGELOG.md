@@ -23,7 +23,16 @@ fail, such as a new guard in the routing expression, bumps the minor version
   live or a tick holds the scale lock (auto: a logged skip; manual: a refusal
   naming the holder), holds the lock for the whole apply and releases it on
   every exit path, and reloads the loaded daemon agents after the swap and
-  again after a rollback. (2) `update` upgraded Stopped VMs too, waking
+  again after a rollback. The reload restarts the watcher agent, whose
+  RunAtLoad start counts as a wake and would run the startup wake — starting
+  a stopped VM the update just chose to leave dark, and flipping its routing
+  while the upgrade loop is still working (the wake path takes no
+  `scale.lock`). The update therefore holds a startup-wake marker for the
+  transaction, carrying its pid: the watcher skips the startup wake while a
+  live update holds it, ignores a marker left behind by a killed update once
+  that pid is gone (and one recycled to a process that is not an update),
+  and answers real power-event wakes as usual — a Mac waking during an
+  update still gets its VMs back. (2) `update` upgraded Stopped VMs too, waking
   scale-to-zero dark and manually stopped VMs via `ensure_vm` and rolling back
   the entire tool update when one could not be upgraded; Stopped VMs are now
   skipped, never started, with a log line naming each one. (3) When upgrading

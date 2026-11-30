@@ -59,6 +59,16 @@ route_watcher_plist_path() { printf '%s/com.homefield.route-watcher.plist' "${HO
 # scaler.
 route_watcher_running_file() { printf '%s/running' "$(route_watcher_dir)"; }
 
+# route_watcher_update_hold_file: the marker the watcher's startup wake
+# respects (bin/route-watcher.py's update_hold_active, checked in main()):
+# `homefield update` reloads this agent mid-transaction, and the reload's
+# RunAtLoad start would otherwise run the startup wake — starting a stopped
+# VM the update just chose to leave dark, and flipping its routing while the
+# update's upgrade loop is still working. The file carries the update's pid:
+# a hold left behind by a killed update is ignored once that pid is gone, so
+# the suppression cannot outlive the update that wrote it.
+route_watcher_update_hold_file() { printf '%s/update-hold' "$(route_watcher_dir)"; }
+
 route_watcher_running_write() {
   local f dir tmp
   f="$(route_watcher_running_file)"

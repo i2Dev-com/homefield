@@ -7,6 +7,10 @@ UPD_AUTO=0
 UPD_SCHEDULE=""
 UPD_WORK=""
 UPD_SWAPPED=0
+# The watcher's startup-wake hold (route_watcher_update_hold_file): written
+# before the daemons are reloaded, removed on every exit path. 0 when no
+# hold was written (a failed write is best-effort, not a failure).
+UPD_HOLD=0
 # VMs the run has already upgraded to the new commit: a failure on a later VM
 # rolls the tool back, and these go back to the old commit with it (#330).
 UPD_UPGRADED=()
@@ -32,7 +36,31 @@ update_cleanup() {
     fi
     rm -rf "$UPD_WORK"
   fi
+  if [ "$UPD_HOLD" = 1 ]; then
+    rm -f "$(route_watcher_update_hold_file)" 2>/dev/null || true
+    UPD_HOLD=0
+  fi
   scale_tick_lock_release || true
+}
+
+# update_hold_write: hold the watcher's startup wake for the transaction —
+# the reload below restarts the agent, and its RunAtLoad start would
+# otherwise run the startup wake, starting a stopped VM this update just
+# chose to leave dark (route_watcher_update_hold_file for the why). The
+# marker carries this pid, so the watcher ignores one left behind by a
+# killed update. A failed write is best-effort: the reload still happens.
+update_hold_write() {
+  local dir f tmp
+  if [ "$UPD_HOLD" = 1 ]; then return 0; fi
+  dir="$(route_watcher_dir)"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  f="$(route_watcher_update_hold_file)"
+  tmp="$(mktemp "$dir/.update-hold.XXXXXX")" || return 0
+  if ! { printf 'pid=%s\n' "$$" >"$tmp" && mv "$tmp" "$f"; }; then
+    rm -f "$tmp" 2>/dev/null || true
+    return 0
+  fi
+  UPD_HOLD=1
 }
 
 # update_daemons_reload: restart the LaunchAgents that run code out of $ROOT —
@@ -697,7 +725,11 @@ cmd_update() {
   UPD_SWAPPED=1
   # The daemons run code out of $ROOT; restart the loaded ones so they do not
   # keep the old tree while the binaries they spawn are new. The scale lock
-  # is held, so no scaler tick can be mid-flight inside a restarted watcher.
+  # is held, so no scaler tick can be mid-flight inside a restarted watcher,
+  # and the watcher's startup wake is held for the transaction: the reload's
+  # RunAtLoad start would otherwise start a stopped VM this update just chose
+  # to leave dark, and flip its routing under the upgrade loop.
+  update_hold_write
   update_daemons_reload
 
   local vm
