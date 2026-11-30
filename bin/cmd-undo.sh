@@ -587,9 +587,12 @@ reset_state_file() {
 # every tick fails once the command is gone). Only a plist that names the
 # tool dir is touched, the way tool_wrappers only removes commands that run
 # this install: another installation's agents are left alone. The plist is
-# removed after the unload, the way webhook remove does it.
+# removed after the unload, the way webhook remove does it. Returns 1 when a
+# plist could not be removed, so the caller keeps the tool dir under the
+# still-loaded agent instead of deleting it — the crash-loop this exists to
+# prevent.
 reset_tool_agents() {
-  local label plist
+  local label plist rc=0
   for label in com.homefield.webhook com.homefield.update; do
     case "$label" in
       com.homefield.webhook) plist="$(webhook_plist_path)" ;;
@@ -605,8 +608,10 @@ reset_tool_agents() {
     else
       rep "${label} LaunchAgent (${plist}): could not be removed; unload it by hand (launchctl unload -w ${plist})"
       RESET_RC=1
+      rc=1
     fi
   done
+  return "$rc"
 }
 
 # reset_tool: the tool removal, last and only when the rest went well
@@ -630,8 +635,12 @@ reset_tool() {
         done <<<"$RESET_WRAPPERS"
       fi
       if [ -n "$RESET_TOOL_DIR" ]; then
-        reset_tool_agents
-        if rm -rf -- "$RESET_TOOL_DIR"; then rep "tool ${RESET_TOOL_DIR}: removed"; else rep "tool ${RESET_TOOL_DIR}: could not be removed"; RESET_RC=1; fi
+        if reset_tool_agents; then
+          if rm -rf -- "$RESET_TOOL_DIR"; then rep "tool ${RESET_TOOL_DIR}: removed"; else rep "tool ${RESET_TOOL_DIR}: could not be removed"; RESET_RC=1; fi
+        else
+          rep "tool ${RESET_TOOL_DIR}: kept, an agent that runs its code could not be removed (see above); run reset --remove-tool again after fixing it"
+          RESET_RC=1
+        fi
       else
         rep "tool: $(tool_install_dir) was not put there by install.sh (no .homefield-ref), left alone"
       fi

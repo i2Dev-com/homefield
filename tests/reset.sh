@@ -521,6 +521,21 @@ printf '<string>/elsewhere/bin/homefield</string>\n' >"$launch_agents/com.homefi
 run GH_ON=0 VM=none -- --remove-tool
 record "an agent of another install is left alone" "0/1/1/0" \
   "$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.webhook.plist" ] && echo 1 || echo 0)/$([ -e "$launch_agents/com.homefield.update.plist" ] && echo 1 || echo 0)/$rc"
+fresh
+rm -rf "$share" "$bin"
+mkdir -p "$share/bin" "$bin" "$launch_agents"
+rm -f "$launch_agents/com.homefield.route-watcher.plist"
+printf 'ref' >"$share/.homefield-ref"
+printf '#!/bin/sh\nexec "%s/bin/homefield" "$@"\n' "$share" >"$bin/homefield"
+chmod +x "$bin/homefield"
+printf '<string>%s/bin/webhook-receiver.py</string>\n' "$share" >"$launch_agents/com.homefield.webhook.plist"
+chmod 555 "$launch_agents"
+run GH_ON=0 VM=none -- --remove-tool
+chmod 755 "$launch_agents"
+record "an agent that cannot be removed keeps the tool under it" "1/1/yes/1" \
+  "$rc/$([ -e "$launch_agents/com.homefield.webhook.plist" ] && echo 1 || echo 0)/$([ -e "$share" ] && echo yes || echo no)/$(logged 'launchctl unload -w')"
+record "...the report says so, with the hand command" "yes/yes" \
+  "$(has "$out" 'could not be removed; unload it by hand')/$(has "$out" 'kept, an agent that runs its code could not be removed')"
 rm -f "$launch_agents/com.homefield.webhook.plist" "$launch_agents/com.homefield.update.plist" \
   "$launch_agents/com.homefield.route-watcher.plist"
 
