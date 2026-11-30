@@ -131,8 +131,21 @@ EOF
     cat >"$CASE_DIR/tool/bin/cmd-diagnose.sh" <<'EOF'
 #!/usr/bin/env bash
 cmd_diagnose() {
-  printf '%s\n' "OLD_DIAGNOSE:$*" >>"${UPD_CALL_LOG:?}"
+  printf '%s\n' "OLD_DIAGNOSE:${INSTANCE:-}:$*" >>"${UPD_CALL_LOG:?}"
   exit "${STUB_OLD_DG_RC:-0}"
+}
+EOF
+  fi
+  # The old tool's upgrade is stubbed the same way, so the rollback's
+  # re-provision of an already-upgraded VM can be asserted in the call log
+  # without running the real upgrade against the stub limactl. --instance is
+  # parsed into INSTANCE before the dispatch, so the instance is not in "$@".
+  if [ "${STUB_OLD_UP:-0}" = "1" ]; then
+    cat >"$CASE_DIR/tool/bin/cmd-install.sh" <<'EOF'
+#!/usr/bin/env bash
+cmd_upgrade() {
+  printf '%s\n' "OLD_UPGRADE:${INSTANCE:-}:$*" >>"${UPD_CALL_LOG:?}"
+  exit "${STUB_OLD_UP_RC:-0}"
 }
 EOF
   fi
@@ -149,6 +162,7 @@ run_update() {
     HOMEFIELD_UPDATE_INTERVAL="${HOMEFIELD_UPDATE_INTERVAL:-}" \
     HOMEFIELD_AUTO_UPDATE_MINOR="${HOMEFIELD_AUTO_UPDATE_MINOR:-}" \
     HOMEFIELD_NOW_EPOCH="${HOMEFIELD_NOW_EPOCH:-}" \
+    UPDATE_HOLD_FILE="${UPDATE_HOLD_FILE:-}" \
     STUB_TAGS_JSON="${STUB_TAGS_JSON:-}" \
     STUB_COMMIT_SHA="${STUB_COMMIT_SHA:-}" \
     STUB_CURL_RC="${STUB_CURL_RC:-0}" \
@@ -252,7 +266,7 @@ calls="$(cat "$CALL_LOG")"
 record "rollback on upgrade failure: nonzero, restored .homefield-ref, re-ran diagnose" "nonzero/yes/yes/yes" "$(nonzero "$rc")/$(has "$out" "rolled back to v0.5.3")/$(has "$ref_after" "ref=v0.5.3")/$(has "$calls" "OLD_DIAGNOSE:")"
 
 # 11. Rollback when post-update diagnose fails
-STUB_OLD_DG=1 setup_env rollback_diagnose
+STUB_OLD_UP=1 STUB_OLD_DG=1 setup_env rollback_diagnose
 printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
 TAR_FAIL_DG="$TMP/fail-dg.tar.gz"
 make_tarball "$TAR_FAIL_DG" "homefield-${BBB}" 0 1
@@ -349,5 +363,259 @@ out="$(env -i HOME="$CASE_DIR/home" PATH="$CASE_DIR/stubs:$PATH" UPD_CALL_LOG="$
 plist="$CASE_DIR/launch_agents/com.homefield.update.plist"
 plist_body="$(cat "$plist")"
 record "--schedule install with overrides: preserves --instance, STATE_DIR, and escaped LIMA_HOME" "0/yes/yes/yes/yes" "$rc/$(has "$plist_body" "<string>--instance</string>")/$(has "$plist_body" "<string>runner-2</string>")/$(has "$plist_body" "<string>${CASE_DIR}/custom_state</string>")/$(has "$plist_body" "<string>${CASE_DIR}/lima&lt;1&gt;&amp;2</string>")"
+
+# 20. Stopped VM (fleet): not started, not upgraded; the tool itself still updates
+setup_env stopped_vm
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_LIMA_LIST="homefield Stopped"
+STUB_JOB_RC=1
+out="$(run_update)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+calls="$(cat "$CALL_LOG")"
+record "stopped VM: skipped without starting it, tool still updates" "0/yes/yes/yes/no" "$rc/$(has "$out" "not starting it")/$(has "$out" "updated homefield to v0.5.4")/$(has "$ref_after" "ref=v0.5.4")/$(has "$calls" "NEW_HF:--instance homefield upgrade")"
+
+# 21. Explicit --instance on a Stopped VM: nothing is started, exit 0
+setup_env stopped_explicit
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_LIMA_LIST="homefield Stopped"
+STUB_JOB_RC=1
+out="$(env -i HOME="$CASE_DIR/home" PATH="$CASE_DIR/stubs:$PATH" UPD_CALL_LOG="$CALL_LOG" HOMEFIELD_STATE_DIR="$CASE_DIR/state" HOMEFIELD_LAUNCH_AGENTS_DIR="$CASE_DIR/launch_agents" STUB_TARBALL="$TAR_OK" STUB_LIMA_LIST="homefield Stopped" STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]' bash "$CASE_DIR/tool/bin/homefield" --instance homefield update 2>&1 </dev/null)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+calls="$(cat "$CALL_LOG")"
+record "explicit --instance on a stopped VM: exit 0, not started, tool updates" "0/yes/yes/no/yes" "$rc/$(has "$out" "not starting it")/$(has "$ref_after" "ref=v0.5.4")/$(has "$calls" "NEW_HF:--instance homefield upgrade")/$(has "$out" "updated homefield to v0.5.4")"
+
+# 22. Rollback re-provisions the VMs the run already upgraded (#330)
+STUB_OLD_UP=1 STUB_OLD_DG=1 setup_env rollback_partial
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+mkdir -p "$CASE_DIR/home/.lima/second"
+printf '# Lima VM for the local GitHub Actions runner.\n' >"$CASE_DIR/home/.lima/second/lima.yaml"
+TAR_PART="$TMP/part.tar.gz"
+part_stage="$TMP/pkg-part"
+rm -rf "$part_stage"
+mkdir -p "$part_stage/homefield-${BBB}/bin" "$part_stage/homefield-${BBB}/vm"
+touch "$part_stage/homefield-${BBB}/vm/lima.yaml" "$part_stage/homefield-${BBB}/vm/provision.sh"
+cat >"$part_stage/homefield-${BBB}/bin/homefield" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "NEW_HF:$*" >>"${UPD_CALL_LOG:?}"
+case "$*" in
+  *"--instance second upgrade"*) exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x "$part_stage/homefield-${BBB}/bin/homefield"
+tar -czf "$TAR_PART" -C "$part_stage" "homefield-${BBB}"
+STUB_TARBALL="$TAR_PART"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_LIMA_LIST=$'homefield Running\nsecond Running'
+STUB_JOB_RC=1
+out="$(run_update)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+calls="$(cat "$CALL_LOG")"
+record "partial upgrade failure: rolls back and re-provisions the already-upgraded VM" "nonzero/yes/yes/yes/yes" "$(nonzero "$rc")/$(has "$out" "rolled back to v0.5.3")/$(has "$ref_after" "ref=v0.5.3")/$(has "$calls" "OLD_UPGRADE:homefield:")/$(has "$calls" "NEW_HF:--instance homefield upgrade")"
+record "partial upgrade failure: the second VM's failed upgrade is not re-run, both are diagnosed" "yes/no/yes/yes" "$(has "$calls" "NEW_HF:--instance second upgrade")/$(has "$calls" "OLD_UPGRADE:second:")/$(has "$calls" "OLD_DIAGNOSE:homefield:")/$(has "$calls" "OLD_DIAGNOSE:second:")"
+record "partial upgrade failure: the scale lock is released on the die path" "no" "$([ -d "$CASE_DIR/state/route-watcher/scale.lock" ] && echo yes || echo no)"
+
+# 23. A live sleep/wake watcher run stands update down (#330)
+setup_env watcher_running
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_JOB_RC=1
+mkdir -p "$CASE_DIR/state/route-watcher"
+printf 'pid=%s\nstarted=%s\n' "$$" "$(date +%s)" >"$CASE_DIR/state/route-watcher/running"
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=30000 run_update --auto)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+record "watcher running: auto skips with exit 0 and leaves the tool untouched" "0/yes/yes" "$rc/$(has "$out" "auto-update: skipping; the sleep/wake watcher is running")/$(has "$ref_after" "ref=v0.5.3")"
+out="$(run_update)"; rc=$?
+record "watcher running: a manual update refuses with a nonzero exit" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" "the sleep/wake watcher is running")"
+
+# 24. A fleet watch tick holding the scale lock stands update down (#330)
+setup_env scale_lock_held
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_JOB_RC=1
+mkdir -p "$CASE_DIR/state/route-watcher/scale.lock"
+printf '%s\n' "$$" >"$CASE_DIR/state/route-watcher/scale.lock/pid"
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=31000 run_update --auto)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+record "scale lock held: auto skips with exit 0 and leaves the tool untouched" "0/yes/yes" "$rc/$(has "$out" "auto-update: skipping; a fleet watch tick holds the scale lock")/$(has "$ref_after" "ref=v0.5.3")"
+out="$(run_update)"; rc=$?
+record "scale lock held: a manual update refuses with a nonzero exit" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" "a fleet watch tick holds the scale lock")"
+
+# 25. Loaded daemon LaunchAgents are reloaded after the swap (#330), under the
+# watcher's startup-wake hold
+setup_env daemon_reload
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+TAR_HOLD="$TMP/hold.tar.gz"
+hold_stage="$TMP/pkg-hold"
+rm -rf "$hold_stage"
+mkdir -p "$hold_stage/homefield-${BBB}/bin" "$hold_stage/homefield-${BBB}/vm"
+touch "$hold_stage/homefield-${BBB}/vm/lima.yaml" "$hold_stage/homefield-${BBB}/vm/provision.sh"
+cat >"$hold_stage/homefield-${BBB}/bin/homefield" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "NEW_HF:$*" >>"${UPD_CALL_LOG:?}"
+if [ -f "${UPDATE_HOLD_FILE:-}" ]; then
+  printf '%s\n' "HOLD:present" >>"${UPD_CALL_LOG:?}"
+fi
+exit 0
+EOF
+chmod +x "$hold_stage/homefield-${BBB}/bin/homefield"
+tar -czf "$TAR_HOLD" -C "$hold_stage" "homefield-${BBB}"
+STUB_TARBALL="$TAR_HOLD"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_JOB_RC=1
+mkdir -p "$CASE_DIR/launch_agents"
+: >"$CASE_DIR/launch_agents/com.homefield.route-watcher.plist"
+: >"$CASE_DIR/launch_agents/com.homefield.webhook.plist"
+UPDATE_HOLD_FILE="$CASE_DIR/state/route-watcher/update-hold"
+out="$(run_update)"; rc=$?
+calls="$(cat "$CALL_LOG")"
+rw_plist="$CASE_DIR/launch_agents/com.homefield.route-watcher.plist"
+wh_plist="$CASE_DIR/launch_agents/com.homefield.webhook.plist"
+record "loaded daemon agents are unloaded and reloaded after the swap" "0/yes/yes/yes/yes" "$rc/$(has "$calls" "LAUNCHCTL:unload -w ${rw_plist}")/$(has "$calls" "LAUNCHCTL:load -w ${rw_plist}")/$(has "$calls" "LAUNCHCTL:unload -w ${wh_plist}")/$(has "$calls" "LAUNCHCTL:load -w ${wh_plist}")"
+record "the startup-wake hold is present during the transaction and gone after it" "yes/no" "$(has "$calls" "HOLD:present")/$([ -f "$UPDATE_HOLD_FILE" ] && echo yes || echo no)"
+record "a successful update releases the scale lock" "no" "$([ -d "$CASE_DIR/state/route-watcher/scale.lock" ] && echo yes || echo no)"
+
+# 26. --auto: a busy skip is not recorded, so the next tick retries within the interval (#330)
+setup_env auto_busy_retries
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TARBALL="$TAR_OK"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+STUB_JOB_RC=0
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=40000 run_update --auto)"; rc=$?
+record "auto busy: skips with exit 0 and records no last_check" "0/yes/no" "$rc/$(has "$out" "auto-update: skipping; a job is running")/$([ -f "$CASE_DIR/state/update-check.state" ] && echo yes || echo no)"
+STUB_JOB_RC=1
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=46000 run_update --auto)"; rc=$?
+ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
+record "auto busy: the next tick inside the interval applies the update" "0/yes/yes" "$rc/$(has "$out" "updated homefield to v0.5.4")/$(has "$ref_after" "ref=v0.5.4")"
+
+# 27. --auto: a fire slightly inside the interval still checks (launchd jitter, #330)
+setup_env auto_jitter
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.4"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
+out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=50000 run_update --auto)"; rc=$?
+record "auto jitter: the first run checks and reports" "0/yes" "$rc/$(has "$out" "update available: v0.5.4")"
+out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=53599 run_update --auto)"; rc=$?
+record "auto jitter: a run 1s inside the interval still checks" "0/yes" "$rc/$(has "$out" "update available: v0.5.4")"
+out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=55000 run_update --auto)"; rc=$?
+record "auto jitter: a run well inside the interval still skips" "0/yes" "$rc/$(has "$out" "checked recently")"
+
+# 28. The watcher's startup wake stands down while an update holds the marker
+# (#330). route-watcher.py is macOS-only (IOKit at import); elsewhere the
+# suite skips this part, the way tests/webhook.sh does.
+if HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util
+spec = importlib.util.spec_from_file_location('rw', '$ROOT/bin/route-watcher.py')
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+" 2>/dev/null; then
+  hold_file="$TMP/state/route-watcher/update-hold"
+  mkdir -p "$TMP/state/route-watcher"
+  hold_py='
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rw", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+print("yes" if m.update_hold_active() else "no")
+'
+  # A live pid whose command line is an update holds the wake.
+  ( exec -a "$CASE_DIR/tool/bin/homefield --instance fake update" sleep 30 ) 2>/dev/null &
+  hold_pid=$!
+  printf 'pid=%s\n' "$hold_pid" >"$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: a hold naming a live update pid is active" "yes" "$r"
+  kill "$hold_pid" 2>/dev/null || true
+  wait "$hold_pid" 2>/dev/null
+  # A dead pid does not hold it: a killed update cannot suppress the next
+  # startup wake for good.
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: a hold naming a dead pid is ignored" "no" "$r"
+  # A live pid that is not an update does not hold it either (a recycled pid).
+  python3 -c 'import time; time.sleep(30)' 2>/dev/null &
+  innocent_pid=$!
+  printf 'pid=%s\n' "$innocent_pid" >"$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: a hold naming a live non-update pid is ignored" "no" "$r"
+  kill "$innocent_pid" 2>/dev/null || true
+  wait "$innocent_pid" 2>/dev/null
+  rm -f "$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "$hold_py" "$ROOT/bin/route-watcher.py")"
+  record "watcher: no hold file is not active" "no" "$r"
+  # The startup wake is deferred, not dropped: it runs once the hold clears,
+  # whenever the watcher happened to start — a hold removed before the agent
+  # reached the check cannot be missed. The marker is cleared two seconds in,
+  # while the watcher's poll loop is waiting.
+  ( exec -a "$CASE_DIR/tool/bin/homefield --instance fake update" sleep 30 ) 2>/dev/null &
+  hold_pid=$!
+  printf 'pid=%s\n' "$hold_pid" >"$hold_file"
+  ( sleep 2; rm -f "$hold_file" ) &
+  rm_job=$!
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util, sys, threading, time
+spec = importlib.util.spec_from_file_location('rw', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+ran = []
+m.start_wake = lambda: ran.append(1)
+t = threading.Thread(target=m._deferred_startup_wake, daemon=True)
+t.start()
+time.sleep(1.5)
+held = list(ran)
+t.join(timeout=15)
+print('%s/%s' % ('yes' if not held else 'no', 'yes' if ran else 'no'))
+" "$ROOT/bin/route-watcher.py")"
+  kill "$hold_pid" 2>/dev/null || true
+  wait "$hold_pid" 2>/dev/null
+  wait "$rm_job" 2>/dev/null || true
+  record "watcher: the deferred startup wake waits out the hold and runs after it clears" "yes/yes" "$r"
+  # The sleep side cancels the deferred wake before its flip (cancel, join,
+  # then stop_wake and flip, the way on_power_event does it), so a wake the
+  # reload deferred cannot fire into the flip and route repositories back
+  # to local after the sleep side moved them to hosted.
+  ( exec -a "$CASE_DIR/tool/bin/homefield --instance fake update" sleep 30 ) 2>/dev/null &
+  hold_pid=$!
+  printf 'pid=%s\n' "$hold_pid" >"$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util, sys, threading, time
+spec = importlib.util.spec_from_file_location('rw', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+ran = []
+m.start_wake = lambda: ran.append(1)
+t = threading.Thread(target=m._deferred_startup_wake, daemon=True)
+t.start()
+time.sleep(0.3)
+m.deferred_wake_cancel.set()
+t.join(timeout=5)
+print('%s/%s' % ('no' if not ran else 'YES', 'yes' if not t.is_alive() else 'no'))
+" "$ROOT/bin/route-watcher.py")"
+  record "watcher: the sleep notification cancels the deferred wake before its flip" "no/yes" "$r"
+  # A sleep flip already running when the hold clears drops it too: the
+  # wake side restores what is pending when the Mac is back.
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util, sys, threading, time, os
+spec = importlib.util.spec_from_file_location('rw', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+ran = []
+m.start_wake = lambda: ran.append(1)
+t = threading.Thread(target=m._deferred_startup_wake, daemon=True)
+t.start()
+time.sleep(0.3)
+m.scale_gate.clear()
+os.remove(m.UPDATE_HOLD_FILE)
+t.join(timeout=5)
+print('%s/%s' % ('no' if not ran else 'YES', 'yes' if not t.is_alive() else 'no'))
+" "$ROOT/bin/route-watcher.py")"
+  kill "$hold_pid" 2>/dev/null || true
+  wait "$hold_pid" 2>/dev/null
+  rm -f "$hold_file"
+  record "watcher: a sleep flip in progress drops the deferred wake" "no/yes" "$r"
+else
+  echo "  skip watcher startup-wake hold (route-watcher.py needs macOS IOKit)"
+fi
 
 summary

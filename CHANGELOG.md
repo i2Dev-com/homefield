@@ -11,6 +11,52 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
+- Fixed: `homefield update` coordinates with the sleep/wake watcher and the
+  demand scaler, never starts Stopped VMs, rolls VM upgrades back completely,
+  and no longer defers an auto-update retry by a whole interval (#330).
+  Four bugs from a read-only audit of `bin/cmd-update.sh`: (1) `update` never
+  acquired `scale.lock`, never checked `route_watcher_is_running`, and never
+  reloaded the running `com.homefield.route-watcher` / `com.homefield.webhook`
+  LaunchAgents after swapping `$ROOT` — the Python daemons kept executing the
+  old tree while spawning newly updated binaries, with a brief `ENOENT` window
+  during the two-step `mv`. `update` now stands down while a watcher run is
+  live or a tick holds the scale lock (auto: a logged skip; manual: a refusal
+  naming the holder), holds the lock for the whole apply and releases it on
+  every exit path, and reloads the loaded daemon agents after the swap and
+  again after a rollback. The reload restarts the watcher agent, whose
+  RunAtLoad start counts as a wake and would run the startup wake — starting
+  a stopped VM the update just chose to leave dark, and flipping its routing
+  while the upgrade loop is still working (the wake path takes no
+  `scale.lock`). The update therefore holds a startup-wake marker for the
+  transaction, carrying its pid: the watcher defers the startup wake until
+  the marker clears — deferring, not dropping, is what makes it race-free,
+  since a watcher still starting when the marker goes (an update with no
+  VMs to upgrade finishes in milliseconds, well before python3 and the
+  IOKit registration reach the check) would otherwise wake immediately.
+  The wait ends on the update's success, failure or die (all remove the
+  marker), and a marker left behind by a killed update names a dead pid,
+  which the watcher ignores — so it cannot outlive the update that wrote
+  it, and one recycled to a process that is not an update does not hold
+  the wake. The deferred wake also participates in sleep cancellation:
+  the sleep notification cancels it and waits for it to notice before its
+  flip (a wake it already started is killed by the sleep side's
+  `stop_wake`, the way any wake is), and a flip already running when the
+  update's hold clears drops it — either way the reload's wake cannot
+  route repositories back to local after the sleep side moved them to
+  hosted. Real power-event wakes are not held: a Mac waking during an
+  update still gets its VMs back. (2) `update` upgraded Stopped VMs too, waking
+  scale-to-zero dark and manually stopped VMs via `ensure_vm` and rolling back
+  the entire tool update when one could not be upgraded; Stopped VMs are now
+  skipped, never started, with a log line naming each one. (3) When upgrading
+  multiple VMs failed partway, the rollback restored `$ROOT` but left the
+  earlier VMs on the newer commit; the rollback now re-provisions every VM the
+  run already upgraded back to the previous release with the restored tool,
+  and reports any VM it could not restore instead of hiding it. (4) `--auto`
+  wrote `last_check` before the network and idle checks, so a busy VM deferred
+  the next retry by the entire interval, and `StartInterval` jitter (a fire
+  seconds early) skipped every other cycle; `last_check` is now written when
+  a check cycle completes, a skipped run is retried on the next tick, and the
+  gate tolerates a tenth of the interval of jitter.
 - Fixed: `webhook connect`, `report` and `cost` now reach the GitHub host the
   runner is registered at (#329). Their `gh api` calls took no `--hostname`
   and ignored `HOMEFIELD_GITHUB_HOST`, so on a GitHub Enterprise Server or

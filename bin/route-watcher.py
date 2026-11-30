@@ -103,6 +103,96 @@ STATE_DIR = os.environ.get("HOMEFIELD_STATE_DIR") or os.path.join(
 )
 WEBHOOK_TICK_PID_FILE = os.path.join(STATE_DIR, "route-watcher", "webhook", "tick.pid")
 
+# `homefield update` reloads this agent mid-transaction; the reload's
+# RunAtLoad start counts as a wake, and the startup wake in main() would
+# start a stopped VM the update just chose to leave dark, and flip its
+# routing while the update's upgrade loop is still working. The update holds
+# this marker for the transaction, with its pid: a marker left behind by a
+# killed update is ignored once that pid is gone, so the suppression cannot
+# outlive the update that wrote it. A recycled pid only counts while its
+# command line is still an update's, the way stop_webhook_tick only kills a
+# process whose command line is the tick's.
+UPDATE_HOLD_FILE = os.path.join(STATE_DIR, "route-watcher", "update-hold")
+
+
+def update_hold_active():
+    """Whether a `homefield update` is mid-transaction (see UPDATE_HOLD_FILE)."""
+    pid = 0
+    try:
+        with open(UPDATE_HOLD_FILE) as f:
+            for line in f:
+                if line.startswith("pid="):
+                    pid = int(line[4:])
+                    break
+    except (OSError, ValueError):
+        return False
+    if not pid:
+        return False
+    try:
+        command = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    # The update's command line is `bin/homefield ... update ...`; a pid
+    # recycled to something else does not hold the wake.
+    return "homefield" in command and " update" in command
+
+
+# The deferred startup wake (see _deferred_startup_wake): the thread the
+# update's agent reload starts to hold the startup wake for the
+# transaction, and the cancel the sleep notification sets before its flip —
+# a wake the reload deferred must not fire into the flip and route
+# repositories back to local after the sleep side moved them to hosted.
+# The thread global is written once in main, before the run loop can
+# deliver a power event, so the sleep handler can wait for the thread to
+# notice the cancel before it flips.
+deferred_wake_cancel = threading.Event()
+deferred_wake_thread = None
+
+
+def _deferred_startup_wake():
+    """Run the startup wake once the update holding it is done.
+
+    Deferring, rather than dropping, the startup wake is what makes the
+    hold race-free: the update removes the marker on every exit, but a
+    watcher that is still starting when the marker goes (python3 and the
+    IOKit registration take longer than an update with no VMs to upgrade)
+    sees no marker and would wake immediately. Polling instead means the
+    wake runs either way, only ever after the transaction. The wait ends
+    on the update's success, failure or die (all remove the marker), and a
+    killed update's marker names a dead pid, which update_hold_active()
+    ignores — so the wait cannot outlive the update that wrote it.
+
+    The wait also ends when the Mac goes to sleep: the sleep notification
+    sets deferred_wake_cancel before its flip and waits for this thread to
+    notice, so a wake the reload deferred cannot fire into the flip and
+    route repositories back to local after the sleep side moved them to
+    hosted. A wake this thread already started is killed by the sleep
+    side's stop_wake, the way any wake is; one the flip is still running
+    when the hold clears is dropped via scale_gate — the wake side
+    restores what is pending when the Mac is back.
+    """
+    while not deferred_wake_cancel.is_set() and update_hold_active():
+        time.sleep(0.5)
+    if deferred_wake_cancel.is_set():
+        log(
+            "route-watcher: the Mac is going to sleep; dropping the deferred "
+            "startup wake (the wake side restores what is pending)"
+        )
+        return
+    if not scale_gate.is_set():
+        log(
+            "route-watcher: a sleep flip is in progress; dropping the "
+            "deferred startup wake (the wake side restores what is pending)"
+        )
+        return
+    log("route-watcher: the update is done; running the deferred startup wake")
+    start_wake()
+
 IOKit = ctypes.cdll.LoadLibrary(ctypes.util.find_library("IOKit"))
 CF = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
 
@@ -458,6 +548,14 @@ def on_power_event(_refcon, _service, message_type, message_argument):
         # while the flip is routing them the other way.
         scale_gate.clear()
         stop_scale()
+        # The update-deferred startup wake is cancelled before the flip and
+        # waited for (it polls every 0.5 s): one still waiting drops without
+        # firing, and one that already fired has its wake killed by the
+        # stop_wake below, the way any wake is. Either way nothing of it
+        # races the flip.
+        deferred_wake_cancel.set()
+        if deferred_wake_thread is not None:
+            deferred_wake_thread.join(timeout=2)
         stop_wake()
         stop_webhook_tick()
         run_route_watch("sleep", SLEEP_BUDGET)
@@ -507,7 +605,7 @@ root_port = 0
 
 
 def main():
-    global root_port
+    global root_port, deferred_wake_thread
     if not os.path.exists(HOMEFIELD):
         log(
             "route-watcher: %s is missing; the helper must live next to "
@@ -533,8 +631,21 @@ def main():
     CF.CFRunLoopAddSource(CF.CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode)
     # Login or a restart counts as a wake (RunAtLoad): restore what is
     # pending, in its own thread so the run loop below stays free for the
-    # sleep notification if the Mac goes back under immediately.
-    start_wake()
+    # sleep notification if the Mac goes back under immediately — unless a
+    # `homefield update` is mid-transaction (update_hold_active): its
+    # reload restarts this agent, and the startup wake would start a
+    # stopped VM the update just chose to leave dark. The wake is deferred
+    # until the update's transaction completes, not dropped, so the
+    # marker's removal cannot be missed by an agent still starting (see
+    # _deferred_startup_wake). A real power-event wake below is not held:
+    # a Mac waking during an update still gets its VMs back.
+    if update_hold_active():
+        log("route-watcher: a homefield update is in progress; deferring the startup wake until it finishes")
+        deferred_wake_cancel.clear()
+        deferred_wake_thread = threading.Thread(target=_deferred_startup_wake, daemon=True)
+        deferred_wake_thread.start()
+    else:
+        start_wake()
     # The demand scaler's loop (#291): one tick per interval, in a thread of
     # its own (a tick can take minutes and must never keep the run loop from
     # the next power event).
