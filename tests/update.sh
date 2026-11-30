@@ -571,6 +571,49 @@ print('%s/%s' % ('yes' if not held else 'no', 'yes' if ran else 'no'))
   wait "$hold_pid" 2>/dev/null
   wait "$rm_job" 2>/dev/null || true
   record "watcher: the deferred startup wake waits out the hold and runs after it clears" "yes/yes" "$r"
+  # The sleep side cancels the deferred wake before its flip (cancel, join,
+  # then stop_wake and flip, the way on_power_event does it), so a wake the
+  # reload deferred cannot fire into the flip and route repositories back
+  # to local after the sleep side moved them to hosted.
+  ( exec -a "$CASE_DIR/tool/bin/homefield --instance fake update" sleep 30 ) 2>/dev/null &
+  hold_pid=$!
+  printf 'pid=%s\n' "$hold_pid" >"$hold_file"
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util, sys, threading, time
+spec = importlib.util.spec_from_file_location('rw', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+ran = []
+m.start_wake = lambda: ran.append(1)
+t = threading.Thread(target=m._deferred_startup_wake, daemon=True)
+t.start()
+time.sleep(0.3)
+m.deferred_wake_cancel.set()
+t.join(timeout=5)
+print('%s/%s' % ('no' if not ran else 'YES', 'yes' if not t.is_alive() else 'no'))
+" "$ROOT/bin/route-watcher.py")"
+  record "watcher: the sleep notification cancels the deferred wake before its flip" "no/yes" "$r"
+  # A sleep flip already running when the hold clears drops it too: the
+  # wake side restores what is pending when the Mac is back.
+  r="$(HOMEFIELD_STATE_DIR="$TMP/state" python3 -c "
+import importlib.util, sys, threading, time, os
+spec = importlib.util.spec_from_file_location('rw', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+ran = []
+m.start_wake = lambda: ran.append(1)
+t = threading.Thread(target=m._deferred_startup_wake, daemon=True)
+t.start()
+time.sleep(0.3)
+m.scale_gate.clear()
+os.remove(m.UPDATE_HOLD_FILE)
+t.join(timeout=5)
+print('%s/%s' % ('no' if not ran else 'YES', 'yes' if not t.is_alive() else 'no'))
+" "$ROOT/bin/route-watcher.py")"
+  kill "$hold_pid" 2>/dev/null || true
+  wait "$hold_pid" 2>/dev/null
+  rm -f "$hold_file"
+  record "watcher: a sleep flip in progress drops the deferred wake" "no/yes" "$r"
 else
   echo "  skip watcher startup-wake hold (route-watcher.py needs macOS IOKit)"
 fi

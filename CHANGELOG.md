@@ -37,7 +37,13 @@ fail, such as a new guard in the routing expression, bumps the minor version
   marker), and a marker left behind by a killed update names a dead pid,
   which the watcher ignores — so it cannot outlive the update that wrote
   it, and one recycled to a process that is not an update does not hold
-  the wake. Real power-event wakes are not held: a Mac waking during an
+  the wake. The deferred wake also participates in sleep cancellation:
+  the sleep notification cancels it and waits for it to notice before its
+  flip (a wake it already started is killed by the sleep side's
+  `stop_wake`, the way any wake is), and a flip already running when the
+  update's hold clears drops it — either way the reload's wake cannot
+  route repositories back to local after the sleep side moved them to
+  hosted. Real power-event wakes are not held: a Mac waking during an
   update still gets its VMs back. (2) `update` upgraded Stopped VMs too, waking
   scale-to-zero dark and manually stopped VMs via `ensure_vm` and rolling back
   the entire tool update when one could not be upgraded; Stopped VMs are now

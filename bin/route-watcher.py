@@ -142,6 +142,18 @@ def update_hold_active():
     return "homefield" in command and " update" in command
 
 
+# The deferred startup wake (see _deferred_startup_wake): the thread the
+# update's agent reload starts to hold the startup wake for the
+# transaction, and the cancel the sleep notification sets before its flip —
+# a wake the reload deferred must not fire into the flip and route
+# repositories back to local after the sleep side moved them to hosted.
+# The thread global is written once in main, before the run loop can
+# deliver a power event, so the sleep handler can wait for the thread to
+# notice the cancel before it flips.
+deferred_wake_cancel = threading.Event()
+deferred_wake_thread = None
+
+
 def _deferred_startup_wake():
     """Run the startup wake once the update holding it is done.
 
@@ -154,9 +166,30 @@ def _deferred_startup_wake():
     on the update's success, failure or die (all remove the marker), and a
     killed update's marker names a dead pid, which update_hold_active()
     ignores — so the wait cannot outlive the update that wrote it.
+
+    The wait also ends when the Mac goes to sleep: the sleep notification
+    sets deferred_wake_cancel before its flip and waits for this thread to
+    notice, so a wake the reload deferred cannot fire into the flip and
+    route repositories back to local after the sleep side moved them to
+    hosted. A wake this thread already started is killed by the sleep
+    side's stop_wake, the way any wake is; one the flip is still running
+    when the hold clears is dropped via scale_gate — the wake side
+    restores what is pending when the Mac is back.
     """
-    while update_hold_active():
+    while not deferred_wake_cancel.is_set() and update_hold_active():
         time.sleep(0.5)
+    if deferred_wake_cancel.is_set():
+        log(
+            "route-watcher: the Mac is going to sleep; dropping the deferred "
+            "startup wake (the wake side restores what is pending)"
+        )
+        return
+    if not scale_gate.is_set():
+        log(
+            "route-watcher: a sleep flip is in progress; dropping the "
+            "deferred startup wake (the wake side restores what is pending)"
+        )
+        return
     log("route-watcher: the update is done; running the deferred startup wake")
     start_wake()
 
@@ -515,6 +548,14 @@ def on_power_event(_refcon, _service, message_type, message_argument):
         # while the flip is routing them the other way.
         scale_gate.clear()
         stop_scale()
+        # The update-deferred startup wake is cancelled before the flip and
+        # waited for (it polls every 0.5 s): one still waiting drops without
+        # firing, and one that already fired has its wake killed by the
+        # stop_wake below, the way any wake is. Either way nothing of it
+        # races the flip.
+        deferred_wake_cancel.set()
+        if deferred_wake_thread is not None:
+            deferred_wake_thread.join(timeout=2)
         stop_wake()
         stop_webhook_tick()
         run_route_watch("sleep", SLEEP_BUDGET)
@@ -564,7 +605,7 @@ root_port = 0
 
 
 def main():
-    global root_port
+    global root_port, deferred_wake_thread
     if not os.path.exists(HOMEFIELD):
         log(
             "route-watcher: %s is missing; the helper must live next to "
@@ -600,7 +641,9 @@ def main():
     # a Mac waking during an update still gets its VMs back.
     if update_hold_active():
         log("route-watcher: a homefield update is in progress; deferring the startup wake until it finishes")
-        threading.Thread(target=_deferred_startup_wake, daemon=True).start()
+        deferred_wake_cancel.clear()
+        deferred_wake_thread = threading.Thread(target=_deferred_startup_wake, daemon=True)
+        deferred_wake_thread.start()
     else:
         start_wake()
     # The demand scaler's loop (#291): one tick per interval, in a thread of
