@@ -250,6 +250,35 @@ scale_state_file() { printf '%s/scale-state' "$(route_watcher_dir)"; }
 scale_primaries_file() { printf '%s/scale-primaries' "$(route_watcher_dir)"; }
 scale_dark_file() { printf '%s/scale-dark' "$(route_watcher_dir)"; }
 
+# scale_records_prune <instance>: drop the instance's lines from the
+# scaler's per-Mac records (`scale`, `scale-primaries`, `scale-dark`), for
+# an uninstall or reset of a VM that is gone. A `scale-dark` line is a wake
+# request: left behind, it has the tick wake a VM that no longer exists and
+# keeps the route-watcher agent installed — route_watcher_needed counts
+# every line, and its instance exclusion covers only the removal happening
+# now, not later ones. The tick's own reconcile drops lines for VMs gone
+# from the Mac, but it runs only while the agent is installed, and the
+# removal decision happens now. Each file is rewritten through a temp file;
+# a file that cannot be rewritten is left alone and reported through the
+# return status (the exclusion in route_watcher_needed keeps the agent
+# removal correct regardless).
+scale_records_prune() {
+  local instance="$1" f tmp rc=0
+  [ -n "$instance" ] || return 0
+  for f in "$(scale_file)" "$(scale_primaries_file)" "$(scale_dark_file)"; do
+    [ -f "$f" ] || continue
+    tmp="$(mktemp "$(dirname "$f")/.prune.XXXXXX")" || { rc=1; continue; }
+    if awk -v name="$instance" -F'|' '$1 != name' "$f" >"$tmp" &&
+      mv -f "$tmp" "$f"; then
+      :
+    else
+      rm -f "$tmp"
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
 # iso_to_epoch <iso8601-utc>: seconds since the epoch, in pure bash
 # arithmetic. macOS's date and GNU date cannot parse the same input, and the
 # tick runs on both, so GitHub's "2026-11-20T10:00:00Z" (a run's created_at)

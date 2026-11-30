@@ -924,4 +924,40 @@ record "hosted-activity: an unreadable jobs list fails safe" "1" \
   "$(hosted_activity_since org/repo github.com pull_request hosted guards >/dev/null 2>&1; echo $?)"
 unset GH_MODE GH_RUNS_QUEUED_JSON GH_RUNS_PROGRESS_JSON GH_JOBS_DIR GH_RUNS_FAIL GH_JOBS_FAIL
 
+# scale_records_prune (#331): an uninstall or reset of a VM that is gone
+# drops its lines from the scaler's records — a dark line left behind is a
+# wake request for a VM that no longer exists, and it holds the route
+# watcher agent installed (route_watcher_needed counts it).
+printf 'homefield-1|https://github.com/org/repo|homefield-ci||123|1\n' >"$RECORDS/scale"
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|1|123|up|7\n' >"$RECORDS/scale-primaries"
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >"$RECORDS/scale-dark"
+scale_records_prune homefield-1
+record "prune: the removed VM's lines go from all three records" "no/no/no" \
+  "$(grep -q '^homefield-1|' "$RECORDS/scale" && echo yes || echo no)/$(grep -q '^homefield-1|' "$RECORDS/scale-primaries" && echo yes || echo no)/$(grep -q '^homefield-1|' "$RECORDS/scale-dark" && echo yes || echo no)"
+printf 'homefield-2|https://github.com/org/other|homefield-ci||456|1\n' >"$RECORDS/scale"
+printf 'homefield-2|https://github.com/org/other|homefield-ci|1|456|up|8\n' >"$RECORDS/scale-primaries"
+printf 'homefield-2|https://github.com/org/other|homefield-ci|8\n' >"$RECORDS/scale-dark"
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >>"$RECORDS/scale-dark"
+scale_records_prune homefield-1
+record "prune: another VM's lines survive in all three records" "yes/yes/yes" \
+  "$(grep -q '^homefield-2|' "$RECORDS/scale" && echo yes || echo no)/$(grep -q '^homefield-2|' "$RECORDS/scale-primaries" && echo yes || echo no)/$(grep -q '^homefield-2|' "$RECORDS/scale-dark" && echo yes || echo no)"
+record "prune: the removed VM's dark line goes, the other's stays" "no/yes" \
+  "$(grep -q '^homefield-1|' "$RECORDS/scale-dark" && echo yes || echo no)/$(grep -q '^homefield-2|' "$RECORDS/scale-dark" && echo yes || echo no)"
+record "prune: a VM with no lines is a no-op" "0" "$(scale_records_prune homefield-9 >/dev/null; echo $?)"
+rm -f "$RECORDS/scale" "$RECORDS/scale-primaries" "$RECORDS/scale-dark"
+
+# route_watcher_needed (#331): the excluded instance's dark line does not
+# count, the way its state file does not — the agent must go with the last
+# VM even when the scaler put that VM dark.
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >"$RECORDS/scale-dark"
+record "needed: a dark line holds the agent" "0" "$(route_watcher_needed >/dev/null; echo $?)"
+record "needed: the excluded dark VM's own line does not count" "1" "$(route_watcher_needed homefield-1 >/dev/null; echo $?)"
+printf 'homefield-2|https://github.com/org/other|homefield-ci|8\n' >>"$RECORDS/scale-dark"
+record "needed: another dark VM holds the agent through the exclusion" "0" "$(route_watcher_needed homefield-1 >/dev/null; echo $?)"
+rm -f "$RECORDS/scale-dark"
+printf 'auto_route=1\n' >"$HOMEFIELD_STATE_DIR/homefield-1.state"
+record "needed: an auto_route state file holds the agent" "0" "$(route_watcher_needed >/dev/null; echo $?)"
+record "needed: the excluded instance's state file does not count" "1" "$(route_watcher_needed homefield-1 >/dev/null; echo $?)"
+rm -f "$HOMEFIELD_STATE_DIR/homefield-1.state"
+
 summary

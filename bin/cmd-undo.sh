@@ -209,6 +209,14 @@ cmd_uninstall() {
   # what is left.
   delete_reset_base ||
     echo "homefield: warning: could not delete the reset base VM ${INSTANCE}-base; delete it by hand: limactl delete --force ${INSTANCE}-base" >&2
+  # The scaler's per-Mac records name this VM, and its dark line is a wake
+  # request: prune them, or a dark line would keep the route watcher agent
+  # installed (route_watcher_needed counts it) and a tick would wake a VM
+  # that is gone. A prune failure is a warning: the agent removal below
+  # excludes this instance either way, and a later tick drops lines for
+  # VMs gone from the Mac.
+  scale_records_prune "$INSTANCE" ||
+    echo "homefield: warning: could not prune ${INSTANCE} from the scaler records in $(route_watcher_dir); remove its lines from scale, scale-primaries and scale-dark by hand" >&2
   # The sleep/wake agent is per-Mac: with this VM gone (its state file
   # outlives it — reset, not uninstall, removes that), take the agent out
   # when no remaining VM wants it. This VM's own state does not count.
@@ -573,11 +581,41 @@ reset_state_file() {
   fi
 }
 
+# reset_tool_agents: the LaunchAgents that run code out of the tool dir
+# being removed — the webhook receiver (KeepAlive: launchd restarts it
+# forever against the deleted script) and the update schedule (StartInterval:
+# every tick fails once the command is gone). Only a plist that names the
+# tool dir is touched, the way tool_wrappers only removes commands that run
+# this install: another installation's agents are left alone. The plist is
+# removed after the unload, the way webhook remove does it.
+reset_tool_agents() {
+  local label plist
+  for label in com.homefield.webhook com.homefield.update; do
+    case "$label" in
+      com.homefield.webhook) plist="$(webhook_plist_path)" ;;
+      com.homefield.update) plist="$(update_plist_path)" ;;
+    esac
+    [ -f "$plist" ] || continue
+    grep -qF -- "$RESET_TOOL_DIR" "$plist" || continue
+    if command -v launchctl >/dev/null 2>&1; then
+      launchctl unload -w "$plist" 2>/dev/null || true
+    fi
+    if rm -f "$plist"; then
+      rep "${label} LaunchAgent (${plist}): removed, it ran the tool that was deleted"
+    else
+      rep "${label} LaunchAgent (${plist}): could not be removed; unload it by hand (launchctl unload -w ${plist})"
+      RESET_RC=1
+    fi
+  done
+}
+
 # reset_tool: the tool removal, last and only when the rest went well
 # (RESET_RC 0): the tool is how the rest is run again. After this nothing
 # reads from it, and the script exits. Removes the wrappers and the directory
 # --remove-tool found (RESET_WRAPPERS, RESET_TOOL_DIR); sets RESET_RC 1 when
-# a removal fails.
+# a removal fails. The agents that run the tool's code go first: deleting
+# the directory under a loaded KeepAlive agent leaves it crash-looping
+# against the deleted paths (#331).
 reset_tool() {
   local line
   if [ "$RESET_REMOVE_TOOL" = 1 ]; then
@@ -592,6 +630,7 @@ reset_tool() {
         done <<<"$RESET_WRAPPERS"
       fi
       if [ -n "$RESET_TOOL_DIR" ]; then
+        reset_tool_agents
         if rm -rf -- "$RESET_TOOL_DIR"; then rep "tool ${RESET_TOOL_DIR}: removed"; else rep "tool ${RESET_TOOL_DIR}: could not be removed"; RESET_RC=1; fi
       else
         rep "tool: $(tool_install_dir) was not put there by install.sh (no .homefield-ref), left alone"
@@ -636,10 +675,25 @@ cmd_reset() {
   reset_state_file
   # The sleep/wake agent is per-Mac: with this VM's state gone (or kept, when
   # a group record in it is still live), take the agent out when no remaining
-  # VM wants it.
-  if ! route_watcher_remove_if_unneeded; then
-    rep "route watcher: could not remove the LaunchAgent $(route_watcher_plist_path); remove it by hand"
-    RESET_RC=1
+  # VM wants it. The scaler's records are pruned with it: a dark line for a
+  # deleted VM is a wake request the tick would answer (#331). The instance
+  # is excluded only when its VM is gone — a kept VM (--keep-vm, or a delete
+  # that failed) still wants the agent, and its state file, kept for the
+  # group record or the token guard, is live state, not a leftover.
+  if [ "$RESET_VM_KEPT" = 1 ]; then
+    if ! route_watcher_remove_if_unneeded; then
+      rep "route watcher: could not remove the LaunchAgent $(route_watcher_plist_path); remove it by hand"
+      RESET_RC=1
+    fi
+  else
+    if ! scale_records_prune "$INSTANCE"; then
+      rep "scaler records: could not prune ${INSTANCE} from $(route_watcher_dir); remove its lines from scale, scale-primaries and scale-dark by hand"
+      RESET_RC=1
+    fi
+    if ! route_watcher_remove_if_unneeded "$INSTANCE"; then
+      rep "route watcher: could not remove the LaunchAgent $(route_watcher_plist_path); remove it by hand"
+      RESET_RC=1
+    fi
   fi
   reset_tool
 

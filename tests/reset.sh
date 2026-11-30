@@ -61,6 +61,13 @@ case "$1" in
 esac'
 # brew, for the default place of the command (--remove-tool without HOMEFIELD_BIN_DIR).
 stub brew 'echo "$BREW_PREFIX"'
+# launchctl, for the LaunchAgents the reset paths remove: unload calls are
+# recorded in LOG, the plist files themselves are real files under the
+# harness's HOME. Nothing reaches the machine's own agents.
+stub launchctl 'case "$1" in
+  unload) echo "launchctl $*" >>"$LOG" ;;
+esac
+exit 0'
 # gh: GH_GROUPS_FILE is the runner groups (name, visibility, public, id; tab
 # separated), GH_GROUP_RUNNERS the ids of the runners in any group; each can
 # fail (GH_LIST_FAIL, GH_RUNNERS_FAIL), and so can the DELETE (GH_DELETE_FAIL).
@@ -422,6 +429,100 @@ fresh
 set_state acme/homefield-ci/7
 run GH_ON=0 -- --keep-group
 record "the VM goes, the group stays" "0/removed/1/0/state" "$rc/$(runner_state | cut -d/ -f1)/$(logged 'limactl delete --force')/$(lines "$DEL")/$(has_state)"
+
+echo "the route watcher goes with the VM even when the group record stays (#331):"
+# --keep-group keeps <instance>.state, and a state file with auto_route=1 in
+# it used to hold the per-Mac agent for a VM that is gone: the agent is
+# removed through the instance exclusion, the way uninstall excludes the VM
+# it just deleted. A kept VM (--keep-vm) still wants the agent, and its
+# state file is live state, not a leftover.
+launch_agents="$work/home/Library/LaunchAgents"
+mkdir -p "$launch_agents"
+: >"$launch_agents/com.homefield.route-watcher.plist"
+fresh
+mkdir -p "$state"
+printf 'group_created=acme/homefield-ci/7\nauto_route=1\n' >"$state/resettest.state"
+run GH_ON=0 -- --keep-group
+record "--keep-group: the agent is unloaded and its plist removed" "1/0/0/state" \
+  "$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.route-watcher.plist" ] && echo 1 || echo 0)/$rc/$(has_state)"
+record "...the group record stays, with auto_route in it" "yes/yes" \
+  "$(grep -qx 'group_created=acme/homefield-ci/7' "$state/resettest.state" && echo yes || echo no)/$(grep -qx 'auto_route=1' "$state/resettest.state" && echo yes || echo no)"
+fresh
+mkdir -p "$state"
+printf 'ever_registered=1\nauto_route=1\n' >"$state/resettest.state"
+: >"$launch_agents/com.homefield.route-watcher.plist"
+run GH_ON=0 -- --keep-vm
+record "--keep-vm: the VM stays, the agent stays loaded" "0/0/1/1" \
+  "$rc/$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.route-watcher.plist" ] && echo 1 || echo 0)/$(grep -qx 'auto_route=1' "$state/resettest.state" && echo 1 || echo 0)"
+
+echo "the scaler's dark record goes with the VM (#331):"
+# A dark line is a wake request: left behind for a deleted VM it holds the
+# agent installed (route_watcher_needed counts every line) and has the tick
+# wake a VM that is gone. The reset prunes the records, and the agent
+# removal excludes the instance whose VM is gone.
+fresh
+mkdir -p "$state/route-watcher"
+printf 'resettest|https://github.com/org/repo|homefield-ci|7\n' >"$state/route-watcher/scale-dark"
+: >"$launch_agents/com.homefield.route-watcher.plist"
+run GH_ON=0 VM=none --
+record "a dark line for the last VM does not hold the agent" "1/0/0" \
+  "$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.route-watcher.plist" ] && echo 1 || echo 0)/$rc"
+record "...and the dark line is pruned" "no" \
+  "$([ -s "$state/route-watcher/scale-dark" ] && echo yes || echo no)"
+fresh
+mkdir -p "$state/route-watcher"
+printf 'resettest|https://github.com/org/repo|homefield-ci|7\n' >"$state/route-watcher/scale-dark"
+printf 'other|https://github.com/org/other|homefield-ci|8\n' >>"$state/route-watcher/scale-dark"
+: >"$launch_agents/com.homefield.route-watcher.plist"
+run GH_ON=0 VM=none --
+record "another dark VM still holds the agent" "0/1/0" \
+  "$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.route-watcher.plist" ] && echo 1 || echo 0)/$rc"
+record "...the removed VM's line is pruned, the other's stays" "no/yes" \
+  "$(grep -q '^resettest|' "$state/route-watcher/scale-dark" && echo yes || echo no)/$(grep -q '^other|' "$state/route-watcher/scale-dark" && echo yes || echo no)"
+fresh
+mkdir -p "$state"
+printf 'ever_registered=1\nauto_route=1\n' >"$state/resettest.state"
+: >"$launch_agents/com.homefield.route-watcher.plist"
+run GH_ON=0 FAIL_DELETE=1 --
+record "a VM that cannot be deleted keeps the agent (the VM is still there)" "1/0/1" \
+  "$rc/$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.route-watcher.plist" ] && echo 1 || echo 0)"
+
+echo "reset --remove-tool takes its LaunchAgents with it (#331):"
+# The webhook receiver's agent is KeepAlive: deleting the tool under it
+# leaves launchd restarting it forever against the deleted script; the
+# update schedule's agent fails on every interval the same way. Only a
+# plist that names the tool dir is touched, the way tool_wrappers only
+# removes commands that run this install.
+fresh
+rm -rf "$share" "$bin"
+mkdir -p "$share/bin" "$bin" "$launch_agents"
+rm -f "$launch_agents/com.homefield.route-watcher.plist"
+printf 'ref' >"$share/.homefield-ref"
+printf '#!/bin/sh\nexec "%s/bin/homefield" "$@"\n' "$share" >"$bin/homefield"
+chmod +x "$bin/homefield"
+printf '<string>%s/bin/webhook-receiver.py</string>\n' "$share" >"$launch_agents/com.homefield.webhook.plist"
+printf '<string>%s/bin/homefield</string>\n' "$share" >"$launch_agents/com.homefield.update.plist"
+run GH_ON=0 VM=none -- --remove-tool
+record "--remove-tool: both agents are unloaded and their plists removed" "2/0/0/0" \
+  "$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.webhook.plist" ] && echo 1 || echo 0)/$([ -e "$launch_agents/com.homefield.update.plist" ] && echo 1 || echo 0)/$rc"
+record "...the tool dir goes, and the report names the agents" "no/yes/yes" \
+  "$([ -e "$share" ] && echo yes || echo no)/$(has "$out" 'com.homefield.webhook')/$(has "$out" 'com.homefield.update')"
+record "...the update agent is unloaded too, not only the webhook's" "1" \
+  "$(grep -c 'com.homefield.update.plist' "$work/log")"
+fresh
+rm -rf "$share" "$bin"
+mkdir -p "$share/bin" "$bin" "$launch_agents"
+rm -f "$launch_agents/com.homefield.route-watcher.plist"
+printf 'ref' >"$share/.homefield-ref"
+printf '#!/bin/sh\nexec "%s/bin/homefield" "$@"\n' "$share" >"$bin/homefield"
+chmod +x "$bin/homefield"
+printf '<string>/elsewhere/bin/webhook-receiver.py</string>\n' >"$launch_agents/com.homefield.webhook.plist"
+printf '<string>/elsewhere/bin/homefield</string>\n' >"$launch_agents/com.homefield.update.plist"
+run GH_ON=0 VM=none -- --remove-tool
+record "an agent of another install is left alone" "0/1/1/0" \
+  "$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.webhook.plist" ] && echo 1 || echo 0)/$([ -e "$launch_agents/com.homefield.update.plist" ] && echo 1 || echo 0)/$rc"
+rm -f "$launch_agents/com.homefield.webhook.plist" "$launch_agents/com.homefield.update.plist" \
+  "$launch_agents/com.homefield.route-watcher.plist"
 
 echo "a job is running:"
 fresh

@@ -401,4 +401,25 @@ for case_ in "JOB=broken:whether a job is running" "FAIL_ON=pgrep:whether a job 
     "$(logged 'systemctl')/$(logged 'config.sh')/$(logged 'limactl delete')/$(state)"
 done
 
+echo "the scaler's dark record goes with the VM (#331):"
+# A dark line is a wake request: left behind for the VM just deleted, it
+# holds the route watcher agent installed (route_watcher_needed counts
+# every line) and has the tick wake a VM that is gone. Uninstall prunes
+# the scaler's records with the VM. HOME is a scratch dir here, so the
+# plist paths the agent removal reads cannot reach the machine's own
+# LaunchAgents.
+fresh
+mkdir -p "$work/home" "$work/state/route-watcher"
+printf 'homefield|https://github.com/org/repo|homefield-ci|7\n' >"$work/state/route-watcher/scale-dark"
+printf 'other|https://github.com/org/other|homefield-ci|8\n' >>"$work/state/route-watcher/scale-dark"
+run env HOME="$work/home" UNINSTALL_ARGS=
+record "uninstall prunes the deleted VM's dark line, another VM's stays" "0/no/yes" \
+  "$rc/$(grep -q '^homefield|' "$work/state/route-watcher/scale-dark" && echo yes || echo no)/$(grep -q '^other|' "$work/state/route-watcher/scale-dark" && echo yes || echo no)"
+fresh
+mkdir -p "$work/home" "$work/state/route-watcher"
+printf 'homefield|https://github.com/org/repo|homefield-ci|7\n' >"$work/state/route-watcher/scale-dark"
+run env HOME="$work/home"
+record "--keep-vm: the dark line stays, the VM is still there" "0/yes" \
+  "$rc/$(grep -q '^homefield|' "$work/state/route-watcher/scale-dark" && echo yes || echo no)"
+
 summary
