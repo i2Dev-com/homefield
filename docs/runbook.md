@@ -333,8 +333,10 @@ limactl start homefield
 
 # 2. Confirm the isolation before anything runs in it: no host data mounts
 #    (the read-only vz-rosetta share is expected), no home dir
-limactl shell homefield -- sh -c 'mount | grep -E "virtiofs|9p|sshfs|reverse-sshfs" | grep -vc "^vz-rosetta on /mnt/lima-rosetta type virtiofs (ro,"; ls /Users 2>&1'
-# expect: 0, and "No such file or directory"
+limactl shell homefield -- sh -c 'mount | grep -E "virtiofs|9p|sshfs|reverse-sshfs" | grep -vc "^vz-rosetta on /mnt/lima-rosetta type virtiofs "; sudo touch /mnt/lima-rosetta/.probe 2>&1; ls /Users 2>&1'
+# expect: 0, "touch: Operation not permitted" (Lima mounts the share with the
+# rw flag, but a root write fails — the probe checks the write, not the flag),
+# and "No such file or directory"
 
 # 3. Provision: packages, Docker, runner binary (checksum-verified), systemd
 #    service, registration at the organization in group homefield-ci. The token

@@ -120,7 +120,30 @@ cat >"$stubs/mount" <<'EOF'
 [ -z "${MOUNT_FAIL:-}" ] || { echo "mount: cannot read /proc/mounts" >&2; exit 1; }
 printf '%s\n' "${MOUNT_OUT:-}"
 EOF
-chmod +x "$stubs/uname" "$stubs/limactl" "$stubs/scutil" "$stubs/mount"
+# The isolation probe's write probe (#348): id answers GUEST_UID, sudo proves
+# passwordless sudo, and the root write succeeds only when WRITE_OK (simulated:
+# /mnt/lima-rosetta does not exist here).
+cat >"$stubs/id" <<'EOF'
+#!/bin/sh
+case "$1" in
+  -u) echo "${GUEST_UID:-1000}" ;;
+  *) exec /usr/bin/id "$@" ;;
+esac
+EOF
+cat >"$stubs/sudo" <<'EOF'
+#!/bin/sh
+[ "${SUDO_OK:-1}" = 1 ] || exit 1
+case "$*" in
+  -n\ true) exit 0 ;;
+  -n\ touch*) [ "${WRITE_OK:-0}" = 1 ] || exit 1 ;;
+  *) exit 1 ;;
+esac
+EOF
+cat >"$stubs/touch" <<'EOF'
+#!/bin/sh
+[ "${WRITE_OK:-0}" = 1 ] || exit 1
+EOF
+chmod +x "$stubs/uname" "$stubs/limactl" "$stubs/scutil" "$stubs/mount" "$stubs/id" "$stubs/sudo" "$stubs/touch"
 
 printf 'Default\tall\tfalse\nhomefield-ci\tselected\tfalse\nLocal CI\tselected\tfalse\n' >"$work/groups-ok"
 printf 'Default\tall\tfalse\nhomefield-ci\tall\tfalse\n' >"$work/groups-all"
@@ -545,16 +568,17 @@ run_fn LIMA_SHELL_OUT=0 LIMA_USERS_FAIL=1 -- verify_isolation
 record "the /Users call fails: refused, not read as 'cannot see it'" "nonzero/yes/no" "$(nonzero "$rc")/$(has "$out" 'could not run the /Users check')/$(has "$out" 'isolation verified')"
 
 # The one expected host mount, #21's Rosetta share: the exact line is
-# excluded from the count, once, and only while it is read-only — a writable
-# share is a host mount like any other (#323).
-run_fn LIMA_RUN_GUEST=1 MOUNT_OUT='vz-rosetta on /mnt/lima-rosetta type virtiofs (ro,relatime)' -- verify_isolation
-record "the read-only rosetta share alone: verified (the #21 carve-out)" "0/yes" "$rc/$(has "$out" 'isolation verified: no host data mounts')"
-run_fn LIMA_RUN_GUEST=1 MOUNT_OUT='vz-rosetta on /mnt/lima-rosetta type virtiofs (ro,relatime)
-proc on /proc type proc (rw)' -- verify_isolation
-record "the read-only rosetta share with no host mounts: verified" "0/yes" "$rc/$(has "$out" 'isolation verified: no host data mounts')"
+# excluded from the count, once, and only while a root write into it fails —
+# Lima's mount line says rw (cosmetic), so the write decides, not the flag
+# (#348); a share that accepts a write is a host mount like any other (#323).
 run_fn LIMA_RUN_GUEST=1 MOUNT_OUT='vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)' -- verify_isolation
-record "a writable rosetta share: the ro promise is verified, refused" "nonzero/yes/no" "$(nonzero "$rc")/$(has "$out" 'has host mounts')/$(has "$out" 'isolation verified')"
-run_fn LIMA_RUN_GUEST=1 MOUNT_OUT='vz-rosetta on /mnt/lima-rosetta type virtiofs (ro,relatime)
+record "the rosetta share whose root write fails: verified (the #21 carve-out)" "0/yes" "$rc/$(has "$out" 'isolation verified: no host data mounts')"
+run_fn LIMA_RUN_GUEST=1 MOUNT_OUT='vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)
+proc on /proc type proc (rw)' -- verify_isolation
+record "the rosetta share with no host mounts: verified" "0/yes" "$rc/$(has "$out" 'isolation verified: no host data mounts')"
+run_fn LIMA_RUN_GUEST=1 WRITE_OK=1 MOUNT_OUT='vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)' -- verify_isolation
+record "a rosetta share that accepts a root write: the promise is verified, refused" "nonzero/yes/no" "$(nonzero "$rc")/$(has "$out" 'has host mounts')/$(has "$out" 'isolation verified')"
+run_fn LIMA_RUN_GUEST=1 MOUNT_OUT='vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)
 mount0 on /Users type virtiofs (rw)' -- verify_isolation
 record "the rosetta share and a foreign virtiofs mount: refused" "nonzero/yes/no" "$(nonzero "$rc")/$(has "$out" 'has host mounts')/$(has "$out" 'isolation verified')"
 run_fn LIMA_RUN_GUEST=1 MOUNT_OUT='vz-rosetta on /mnt/evil type virtiofs (rw,relatime)' -- verify_isolation

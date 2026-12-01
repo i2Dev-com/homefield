@@ -289,6 +289,31 @@ cat >"$mount_stubs/mount" <<'EOF'
 printf '%s' "${MOUNT_OUT:-}"
 EOF
 chmod +x "$mount_stubs/mount"
+# The write probe's tools, as the guest would have them: id answers GUEST_UID
+# (root when 0), sudo proves passwordless sudo when SUDO_OK, and the write
+# itself succeeds when WRITE_OK (simulated: /mnt/lima-rosetta does not exist
+# on the test machine).
+cat >"$mount_stubs/id" <<'EOF'
+#!/bin/sh
+case "$1" in
+  -u) echo "${GUEST_UID:-1000}" ;;
+  *) exec /usr/bin/id "$@" ;;
+esac
+EOF
+cat >"$mount_stubs/sudo" <<'EOF'
+#!/bin/sh
+[ "${SUDO_OK:-1}" = 1 ] || exit 1
+case "$*" in
+  -n\ true) exit 0 ;;
+  -n\ touch*) [ "${WRITE_OK:-0}" = 1 ] || exit 1 ;;
+  *) exit 1 ;;
+esac
+EOF
+cat >"$mount_stubs/touch" <<'EOF'
+#!/bin/sh
+[ "${WRITE_OK:-0}" = 1 ] || exit 1
+EOF
+chmod +x "$mount_stubs/id" "$mount_stubs/sudo" "$mount_stubs/touch"
 mount_shells=("$BASH" "/bin/sh")
 dash_bin="$(command -v dash 2>/dev/null || true)"
 [ -z "$dash_bin" ] || mount_shells+=("$dash_bin")
@@ -300,14 +325,20 @@ for msh in "${mount_shells[@]}"; do
   record "$mname: no host mounts is 0" "0/0" "$rc/$out"
   out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'mount0 on /Users type virtiofs (rw)\nshare1 on /mnt/a type 9p (rw)\nssh0 on /mnt/b type fuse.sshfs (rw)\nrev0 on /mnt/c type reverse-sshfs (rw)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
   record "$mname: virtiofs/9p/sshfs/reverse-sshfs counted" "0/4" "$rc/$out"
-  out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (ro,relatime)\nproc on /proc type proc (rw)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
-  record "$mname: single read-only rosetta share excluded" "0/0" "$rc/$out"
-  out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (ro,nosuid,nodev,noexec,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
-  record "$mname: the rosetta share's full ro option list is excluded" "0/0" "$rc/$out"
-  out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
-  record "$mname: a writable rosetta share counts: the ro promise is verified (#323)" "0/1" "$rc/$out"
-  out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (relatime,ro)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
-  record "$mname: ro is matched as an option, not a substring" "0/0" "$rc/$out"
+  out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\nproc on /proc type proc (rw)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
+  record "$mname: Lima's rw-flagged rosetta line is excluded when a root write fails (#348)" "0/0" "$rc/$out"
+  out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,nosuid,nodev,noexec,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
+  record "$mname: the rosetta line's option list is not parsed, the write decides" "0/0" "$rc/$out"
+  out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (ro,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
+  record "$mname: a line that says ro is excluded when the write fails too" "0/0" "$rc/$out"
+  out="$(env -i PATH="$mount_stubs" WRITE_OK=1 MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
+  record "$mname: a rosetta share that accepts a root write counts: the promise is verified (#323)" "0/1" "$rc/$out"
+  out="$(env -i PATH="$mount_stubs" SUDO_OK=0 MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
+  record "$mname: no passwordless sudo: the share counts, an unprovable one is refused" "0/1" "$rc/$out"
+  out="$(env -i PATH="$mount_stubs" GUEST_UID=0 WRITE_OK=1 MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
+  record "$mname: a root shell whose write succeeds counts" "0/1" "$rc/$out"
+  out="$(env -i PATH="$mount_stubs" GUEST_UID=0 WRITE_OK=0 MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
+  record "$mname: a root shell whose write fails excludes" "0/0" "$rc/$out"
   out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/evil type virtiofs (rw,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?
   record "$mname: rosetta at wrong path counts" "0/1" "$rc/$out"
   out="$(env -i PATH="$mount_stubs" MOUNT_OUT=$'vz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\nvz-rosetta on /mnt/lima-rosetta type virtiofs (rw,relatime)\n' "$msh" "$ROOT/vm/guest/homefield-mount-count" 2>&1 </dev/null)"; rc=$?

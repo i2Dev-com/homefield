@@ -259,8 +259,10 @@ guest_stdin() { limactl shell --workdir / "$INSTANCE" "$@"; }
 # have no host data mounts and no view of the Mac's home directories. A guest
 # command that cannot run at all is reported as such: treating its empty
 # output as "no mounts found" would misread a broken VM as a safe one. The
-# one expected mount is Apple's read-only Rosetta share (#21), which
-# isolation_probe excludes by its exact line.
+# one expected mount is Apple's Rosetta share (#21), which isolation_probe
+# excludes by its exact line — while a root write into it fails: Lima mounts
+# the share with the rw flag, but the flag is cosmetic and the write is what
+# the promise is about (#348).
 #
 # isolation_probe is the check itself, for the callers that report instead of
 # stopping (diagnose): 0 verified, 1 broken (host mounts, or /Users visible),
@@ -278,9 +280,11 @@ isolation_fail() {
 # The guest script lives in vm/guest/homefield-mount-count (executed via
 # sh -c because isolation_probe runs on an unprovisioned VM too). It counts
 # *host data* mounts matching virtiofs/9p/sshfs/reverse-sshfs, excluding at
-# most one read-only Rosetta share (`vz-rosetta on /mnt/lima-rosetta type
-# virtiofs`, #21) — and only while that line carries the ro option it
-# promises: a writable share is a host mount and counts — and exits 3 if
+# most one Rosetta share (`vz-rosetta on /mnt/lima-rosetta type virtiofs`,
+# #21) — and only while a root write into it fails: Lima's mount line says rw
+# (cosmetic — a root write fails with EPERM, #348), so the promised property
+# is probed, not parsed; a share that accepts a write is a host mount and
+# counts, and so does one the probe cannot run for. The script exits 3 if
 # `mount` fails.
 isolation_mount_script() {
   local line trimmed

@@ -64,11 +64,14 @@ These are documented and not treated as vulnerabilities; see the
   behind.
 - **The Rosetta share** ([#21](https://github.com/i2Dev-com/homefield/issues/21)):
   with Rosetta enabled (`vm/lima.yaml`, `vmOpts.vz.rosetta`), Lima shares
-  Apple's x86-64 translator into the guest read-only as
+  Apple's x86-64 translator into the guest as
   `vz-rosetta on /mnt/lima-rosetta` — two Apple-owned runtime files, nothing
-  of the host's, writes refused. The isolation probe excludes that exact line
-  only while it is mounted read-only (a writable share counts as a host
-  mount) and refuses every other host mount.
+  of the host's, writes refused (Lima's mount line carries the `rw` flag, but
+  a root write fails with EPERM — [#348](https://github.com/i2Dev-com/homefield/issues/348);
+  the probe verifies the refusal, not the flag). The isolation probe excludes
+  that exact line only while a root write into the share fails (a share that
+  accepts a write counts as a host mount, and so does one the probe cannot
+  run for) and refuses every other host mount.
 
 ## Supported versions
 
