@@ -66,7 +66,9 @@ fail, such as a new guard in the routing expression, bumps the minor version
   `scale-dark`, `scale` and `scale-primaries` records. The exclusion now
   covers dark lines too, and both commands prune the removed VM's lines (a
   dark line is a wake request: left behind it has the tick wake a VM that is
-  gone). (2) `reset --keep-group` kept the state file for the group record it
+  gone); the prune takes the scaler's lock the way the tick does, so it
+  cannot write an older snapshot over a line the tick just recorded for
+  another VM. (2) `reset --keep-group` kept the state file for the group record it
   carries, and an `auto_route=1` in it held the agent for a VM that was gone;
   the agent removal now excludes the instance whose VM the reset deleted —
   but not one it kept (`--keep-vm`, or a delete that failed), whose state is
@@ -74,9 +76,11 @@ fail, such as a new guard in the routing expression, bumps the minor version
   `com.homefield.webhook` (KeepAlive) and `com.homefield.update`
   (StartInterval) LaunchAgents, leaving both crash-looping against the
   deleted paths; the agents are now unloaded and their plists removed before
-  the directory goes, and only when the plist names the tool dir being
-  removed, the way the wrapper removal only takes commands that run this
-  install.
+  the directory goes, and only when the agent's own program path is inside
+  the tool dir being removed — the full baked path, not a directory
+  substring, so an installation whose directory merely begins with this
+  one's name keeps its agents, the way the wrapper removal only takes
+  commands that run this install.
 - Fixed: `webhook connect`, `report` and `cost` now reach the GitHub host the
   runner is registered at (#329). Their `gh api` calls took no `--hostname`
   and ignored `HOMEFIELD_GITHUB_HOST`, so on a GitHub Enterprise Server or

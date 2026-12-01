@@ -944,6 +944,22 @@ record "prune: another VM's lines survive in all three records" "yes/yes/yes" \
 record "prune: the removed VM's dark line goes, the other's stays" "no/yes" \
   "$(grep -q '^homefield-1|' "$RECORDS/scale-dark" && echo yes || echo no)/$(grep -q '^homefield-2|' "$RECORDS/scale-dark" && echo yes || echo no)"
 record "prune: a VM with no lines is a no-op" "0" "$(scale_records_prune homefield-9 >/dev/null; echo $?)"
+# The prune writes the records whole, the way the tick does: it takes the
+# scaler's lock, and a tick holding it makes the prune stand down rather
+# than write its older snapshot over a line the tick just recorded (a dark
+# line lost is a VM never woken).
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >"$RECORDS/scale-dark"
+mkdir -p "$RECORDS/scale.lock"
+printf '%s\n' "$$" >"$RECORDS/scale.lock/pid"
+prune_rc=0
+HOMEFIELD_SCALE_PRUNE_WAIT=2 scale_records_prune homefield-1 >/dev/null 2>&1 || prune_rc=$?
+record "prune: a live tick's lock makes it stand down, records untouched" "2/yes/yes" \
+  "$prune_rc/$([ -s "$RECORDS/scale-dark" ] && echo yes || echo no)/$([ -d "$RECORDS/scale.lock" ] && echo yes || echo no)"
+rm -rf "$RECORDS/scale.lock"
+prune_rc=0
+scale_records_prune homefield-1 >/dev/null 2>&1 || prune_rc=$?
+record "prune: with the lock free it prunes and releases the lock" "0/no/no" \
+  "$prune_rc/$([ -s "$RECORDS/scale-dark" ] && echo yes || echo no)/$([ -d "$RECORDS/scale.lock" ] && echo yes || echo no)"
 rm -f "$RECORDS/scale" "$RECORDS/scale-primaries" "$RECORDS/scale-dark"
 
 # route_watcher_needed (#331): the excluded instance's dark line does not

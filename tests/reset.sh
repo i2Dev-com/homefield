@@ -529,6 +529,21 @@ printf 'ref' >"$share/.homefield-ref"
 printf '#!/bin/sh\nexec "%s/bin/homefield" "$@"\n' "$share" >"$bin/homefield"
 chmod +x "$bin/homefield"
 printf '<string>%s/bin/webhook-receiver.py</string>\n' "$share" >"$launch_agents/com.homefield.webhook.plist"
+# Another install whose directory merely begins with this one's name: a
+# directory-substring match would take its agents too.
+printf '<string>%s-next/bin/homefield</string>\n' "$share" >"$launch_agents/com.homefield.update.plist"
+run GH_ON=0 VM=none -- --remove-tool
+record "an install whose dir extends this one's name keeps its agent" "1/0/1/0" \
+  "$(logged 'launchctl unload -w')/$([ -e "$launch_agents/com.homefield.webhook.plist" ] && echo 1 || echo 0)/$([ -e "$launch_agents/com.homefield.update.plist" ] && echo 1 || echo 0)/$rc"
+rm -f "$launch_agents/com.homefield.webhook.plist" "$launch_agents/com.homefield.update.plist"
+fresh
+rm -rf "$share" "$bin"
+mkdir -p "$share/bin" "$bin" "$launch_agents"
+rm -f "$launch_agents/com.homefield.route-watcher.plist"
+printf 'ref' >"$share/.homefield-ref"
+printf '#!/bin/sh\nexec "%s/bin/homefield" "$@"\n' "$share" >"$bin/homefield"
+chmod +x "$bin/homefield"
+printf '<string>%s/bin/webhook-receiver.py</string>\n' "$share" >"$launch_agents/com.homefield.webhook.plist"
 chmod 555 "$launch_agents"
 run GH_ON=0 VM=none -- --remove-tool
 chmod 755 "$launch_agents"

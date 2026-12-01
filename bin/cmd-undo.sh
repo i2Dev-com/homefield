@@ -209,14 +209,19 @@ cmd_uninstall() {
   # what is left.
   delete_reset_base ||
     echo "homefield: warning: could not delete the reset base VM ${INSTANCE}-base; delete it by hand: limactl delete --force ${INSTANCE}-base" >&2
-  # The scaler's per-Mac records name this VM, and its dark line is a wake
+  # the scaler's per-Mac records name this VM, and its dark line is a wake
   # request: prune them, or a dark line would keep the route watcher agent
   # installed (route_watcher_needed counts it) and a tick would wake a VM
   # that is gone. A prune failure is a warning: the agent removal below
   # excludes this instance either way, and a later tick drops lines for
   # VMs gone from the Mac.
-  scale_records_prune "$INSTANCE" ||
+  prune_rc=0
+  scale_records_prune "$INSTANCE" || prune_rc=$?
+  if [ "$prune_rc" = 2 ]; then
+    echo "homefield: warning: a fleet watch tick holds the scale lock; ${INSTANCE}'s scaler records were not pruned — run homefield fleet watch --max-ticks 1 when it is done, or remove its lines from scale, scale-primaries and scale-dark by hand" >&2
+  elif [ "$prune_rc" != 0 ]; then
     echo "homefield: warning: could not prune ${INSTANCE} from the scaler records in $(route_watcher_dir); remove its lines from scale, scale-primaries and scale-dark by hand" >&2
+  fi
   # The sleep/wake agent is per-Mac: with this VM gone (its state file
   # outlives it — reset, not uninstall, removes that), take the agent out
   # when no remaining VM wants it. This VM's own state does not count.
@@ -584,22 +589,29 @@ reset_state_file() {
 # reset_tool_agents: the LaunchAgents that run code out of the tool dir
 # being removed — the webhook receiver (KeepAlive: launchd restarts it
 # forever against the deleted script) and the update schedule (StartInterval:
-# every tick fails once the command is gone). Only a plist that names the
-# tool dir is touched, the way tool_wrappers only removes commands that run
-# this install: another installation's agents are left alone. The plist is
-# removed after the unload, the way webhook remove does it. Returns 1 when a
-# plist could not be removed, so the caller keeps the tool dir under the
-# still-loaded agent instead of deleting it — the crash-loop this exists to
-# prevent.
+# every tick fails once the command is gone). Only a plist whose program
+# names this tool dir's own script is touched — the full baked path, not a
+# directory substring, which would also match another installation whose
+# directory merely begins with this one's name (a reset of /opt/homefield
+# must not take /opt/homefield-next's agents). The plist is removed after
+# the unload, the way webhook remove does it. Returns 1 when a plist could
+# not be removed, so the caller keeps the tool dir under the still-loaded
+# agent instead of deleting it — the crash-loop this exists to prevent.
 reset_tool_agents() {
-  local label plist rc=0
+  local label plist needle rc=0
   for label in com.homefield.webhook com.homefield.update; do
     case "$label" in
-      com.homefield.webhook) plist="$(webhook_plist_path)" ;;
-      com.homefield.update) plist="$(update_plist_path)" ;;
+      com.homefield.webhook)
+        plist="$(webhook_plist_path)"
+        needle="$RESET_TOOL_DIR/bin/webhook-receiver.py"
+        ;;
+      com.homefield.update)
+        plist="$(update_plist_path)"
+        needle="$RESET_TOOL_DIR/bin/homefield"
+        ;;
     esac
     [ -f "$plist" ] || continue
-    grep -qF -- "$RESET_TOOL_DIR" "$plist" || continue
+    grep -qF -- "$needle" "$plist" || continue
     if command -v launchctl >/dev/null 2>&1; then
       launchctl unload -w "$plist" 2>/dev/null || true
     fi
@@ -695,7 +707,12 @@ cmd_reset() {
       RESET_RC=1
     fi
   else
-    if ! scale_records_prune "$INSTANCE"; then
+    prune_rc=0
+    scale_records_prune "$INSTANCE" || prune_rc=$?
+    if [ "$prune_rc" = 2 ]; then
+      rep "scaler records: a fleet watch tick holds the scale lock; ${INSTANCE}'s lines were not pruned — run homefield fleet watch --max-ticks 1 when it is done, or remove them by hand"
+      RESET_RC=1
+    elif [ "$prune_rc" != 0 ]; then
       rep "scaler records: could not prune ${INSTANCE} from $(route_watcher_dir); remove its lines from scale, scale-primaries and scale-dark by hand"
       RESET_RC=1
     fi
