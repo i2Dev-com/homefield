@@ -473,14 +473,29 @@ route_watcher_last_run() {
 # deleted, whose state file outlives the VM (reset, not uninstall, removes
 # it) and must not keep the agent for a VM that is gone.
 route_watcher_needed() {
-  local dir f exclude="${1:-}"
+  local dir f line name exclude="${1:-}"
   dir="${HOMEFIELD_STATE_DIR:-$HOME/.local/state/homefield}"
   [ -d "$dir" ] || return 1
   # The demand scaler's scale-to-zero (#305): a VM the scaler put dark
   # still needs the agent — its ticks are what wake it on demand. The dark
   # record is the same `scale-dark` file the tick writes and clears; a
   # line the VM left by coming back up is dropped by the tick's reconcile.
-  [ -s "$dir/route-watcher/scale-dark" ] && return 0
+  # The excluded instance's dark line does not count: uninstall and reset
+  # prune it (scale_records_prune), and the exclusion here is what keeps
+  # the removal decision correct when the line is still on disk — a prune
+  # that failed, or a tick that read the file before the prune and wrote
+  # its reconciled copy back after (#331).
+  f="$(route_watcher_dir)/scale-dark"
+  if [ -s "$f" ]; then
+    while IFS= read -r line; do
+      name="${line%%|*}"
+      [ -n "$name" ] || continue
+      if [ -n "$exclude" ] && [ "$name" = "$exclude" ]; then
+        continue
+      fi
+      return 0
+    done <"$f"
+  fi
   for f in "$dir"/*.state; do
     [ -f "$f" ] || continue
     if [ -n "$exclude" ] && [ "${f##*/}" = "${exclude}.state" ]; then

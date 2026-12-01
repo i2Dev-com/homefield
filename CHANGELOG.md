@@ -57,6 +57,30 @@ fail, such as a new guard in the routing expression, bumps the minor version
   seconds early) skipped every other cycle; `last_check` is now written when
   a check cycle completes, a skipped run is retried on the next tick, and the
   gate tolerates a tenth of the interval of jitter.
+- Fixed: `uninstall` and `reset` no longer leave orphaned LaunchAgents or
+  stale scaler records behind (#331). Three gaps from a read-only audit:
+  (1) a VM the demand scaler put dark (scale-to-zero) kept the route watcher
+  agent installed forever after its uninstall or reset — `route_watcher_needed`
+  counted every `scale-dark` line without honoring the instance exclusion the
+  state files get, and nothing pruned the VM's lines from the scaler's
+  `scale-dark`, `scale` and `scale-primaries` records. The exclusion now
+  covers dark lines too, and both commands prune the removed VM's lines (a
+  dark line is a wake request: left behind it has the tick wake a VM that is
+  gone); the prune takes the scaler's lock the way the tick does, so it
+  cannot write an older snapshot over a line the tick just recorded for
+  another VM. (2) `reset --keep-group` kept the state file for the group record it
+  carries, and an `auto_route=1` in it held the agent for a VM that was gone;
+  the agent removal now excludes the instance whose VM the reset deleted —
+  but not one it kept (`--keep-vm`, or a delete that failed), whose state is
+  live. (3) `reset --remove-tool` deleted the tool directory under the
+  `com.homefield.webhook` (KeepAlive) and `com.homefield.update`
+  (StartInterval) LaunchAgents, leaving both crash-looping against the
+  deleted paths; the agents are now unloaded and their plists removed before
+  the directory goes, and only when the agent's own program path is inside
+  the tool dir being removed — the full baked path, not a directory
+  substring, so an installation whose directory merely begins with this
+  one's name keeps its agents, the way the wrapper removal only takes
+  commands that run this install.
 - Fixed: `webhook connect`, `report` and `cost` now reach the GitHub host the
   runner is registered at (#329). Their `gh api` calls took no `--hostname`
   and ignored `HOMEFIELD_GITHUB_HOST`, so on a GitHub Enterprise Server or

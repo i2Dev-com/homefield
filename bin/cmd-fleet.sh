@@ -250,6 +250,60 @@ scale_state_file() { printf '%s/scale-state' "$(route_watcher_dir)"; }
 scale_primaries_file() { printf '%s/scale-primaries' "$(route_watcher_dir)"; }
 scale_dark_file() { printf '%s/scale-dark' "$(route_watcher_dir)"; }
 
+# scale_records_prune <instance>: drop the instance's lines from the
+# scaler's per-Mac records (`scale`, `scale-primaries`, `scale-dark`), for
+# an uninstall or reset of a VM that is gone. A `scale-dark` line is a wake
+# request: left behind, it has the tick wake a VM that no longer exists and
+# keeps the route-watcher agent installed — route_watcher_needed counts
+# every line, and its instance exclusion covers only the removal happening
+# now, not later ones. The tick's own reconcile drops lines for VMs gone
+# from the Mac, but it runs only while the agent is installed, and the
+# removal decision happens now. Each file is rewritten through a temp file;
+# a file that cannot be rewritten is left alone and reported through the
+# return status (the exclusion in route_watcher_needed keeps the agent
+# removal correct regardless).
+#
+# The prune writes the records whole, the way the tick does, so it takes the
+# tick's scale lock first: without it, a prune that overlaps a tick can read
+# the records, let the tick write a dark line it just recorded for another
+# VM, and write its older snapshot over it — the VM would never be woken
+# (its wake eligibility is the line). The lock is waited for briefly (a tick
+# mid-flight writes the records back whole before it releases, so waiting
+# also erases the removed VM's lines a tick read while the VM was still
+# alive and wrote back after the delete), and a tick that will not finish
+# within the wait leaves the records alone: the agent removal's instance
+# exclusion keeps that decision correct, and a later `fleet watch
+# --max-ticks 1` or the next interval's tick drops the lines. Returns 2 when
+# the lock is still held after the wait, 1 when a record could not be
+# rewritten. The wait is HOMEFIELD_SCALE_PRUNE_WAIT attempts of half a
+# second (30 by default), a knob for the tests.
+scale_records_prune() {
+  local instance="$1" f tmp rc=0 attempts=0
+  local wait_tries="${HOMEFIELD_SCALE_PRUNE_WAIT:-30}"
+  [ -n "$instance" ] || return 0
+  # No route-watcher directory, no records: a no-op must not create the
+  # state dir (the tick's lock take does mkdir -p; the prune must not).
+  [ -d "$(route_watcher_dir)" ] || return 0
+  until scale_tick_lock_acquire; do
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt "$wait_tries" ] || return 2
+    /bin/sleep 0.5 2>/dev/null || /bin/sleep 1
+  done
+  for f in "$(scale_file)" "$(scale_primaries_file)" "$(scale_dark_file)"; do
+    [ -f "$f" ] || continue
+    tmp="$(mktemp "$(dirname "$f")/.prune.XXXXXX")" || { rc=1; continue; }
+    if awk -v name="$instance" -F'|' '$1 != name' "$f" >"$tmp" &&
+      mv -f "$tmp" "$f"; then
+      :
+    else
+      rm -f "$tmp"
+      rc=1
+    fi
+  done
+  scale_tick_lock_release
+  return "$rc"
+}
+
 # iso_to_epoch <iso8601-utc>: seconds since the epoch, in pure bash
 # arithmetic. macOS's date and GNU date cannot parse the same input, and the
 # tick runs on both, so GitHub's "2026-11-20T10:00:00Z" (a run's created_at)
