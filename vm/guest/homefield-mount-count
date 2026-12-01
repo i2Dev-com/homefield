@@ -5,7 +5,14 @@
 #
 # Exits 3 when `mount` itself fails so the caller distinguishes "could not ask"
 # from a count. Prints the count of virtiofs/9p/sshfs/reverse-sshfs lines,
-# excluding at most one exact read-only Rosetta share line (#21).
+# excluding at most one Rosetta share line whose write probe fails (#21,
+# #348): Lima mounts vz-rosetta with the rw flag, but the flag is cosmetic —
+# a root write fails with EPERM (measured 2026-11-26, Lima 2.3.0) — so the
+# read-only promise (SECURITY.md, bin/lib/vm.sh) is probed as root instead of
+# parsed from the line. A share that accepts a write is a host mount like any
+# other and counts, and so does one whose write probe cannot be run (no
+# passwordless sudo, and the shell is not root): an unprovable share is
+# refused, not trusted.
 set -eu
 # shellcheck disable=SC3040  # enabled when the shell supports it (bash, dash >= 0.5.12)
 (set -o pipefail) 2>/dev/null && set -o pipefail
@@ -13,21 +20,32 @@ set -eu
 out="$(mount)" || exit 3
 total=0
 ros=0
+# Whether a root write into the share succeeds. Root directly when the shell
+# already is root; otherwise through passwordless sudo, proved first — a sudo
+# that cannot run must not read as a read-only share.
+rosetta_writable() {
+  if [ "$(id -u)" = "0" ]; then
+    touch "$1" 2>/dev/null
+  elif sudo -n true 2>/dev/null; then
+    sudo -n touch "$1" 2>/dev/null
+  else
+    return 0
+  fi
+}
 while IFS= read -r line; do
   case "$line" in
     # *sshfs* matches both sshfs and reverse-sshfs.
     *virtiofs* | *9p* | *sshfs*)
       total=$((total + 1))
       case "$line" in
-        # The Rosetta share is promised read-only (SECURITY.md, bin/lib/vm.sh):
-        # the exclusion holds only while its line says so. A writable share is
-        # a host mount like any other and counts.
+        # The exact line still picks the share out of the mount table; the
+        # write probe decides whether it keeps the read-only promise.
         "vz-rosetta on /mnt/lima-rosetta type virtiofs ("*")")
-          opts=${line#"vz-rosetta on /mnt/lima-rosetta type virtiofs ("}
-          opts=${opts%\)}
-          case ",$opts," in
-            *,ro,*) ros=$((ros + 1)) ;;
-          esac
+          if rosetta_writable /mnt/lima-rosetta/.homefield-mount-probe; then
+            rm -f /mnt/lima-rosetta/.homefield-mount-probe 2>/dev/null || true
+          else
+            ros=$((ros + 1))
+          fi
           ;;
       esac
       ;;

@@ -11,6 +11,22 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
+- Fixed: the isolation probe no longer refuses every Rosetta-enabled VM
+  (#348). Since #341, `vm/guest/homefield-mount-count` excluded the
+  `vz-rosetta on /mnt/lima-rosetta` share only while its `mount` line carried
+  the `ro` option — but Lima mounts the share with the `rw` flag (cosmetic: a
+  root write into it fails with EPERM, measured 2026-11-26, Lima 2.3.0), so
+  every VM built from the shipped `vm/lima.yaml` failed `verify_isolation`,
+  and the next release would have refused `install` on a fresh VM and every
+  existing VM's `upgrade`. The probe now verifies the promised property
+  instead of parsing the line: it attempts a root write into the share
+  (directly as root, else through passwordless sudo) and excludes the exact
+  line only while the write fails. A share that accepts a write counts as a
+  host mount, and so does one the probe cannot run for (no passwordless sudo
+  and a non-root shell) — an unprovable share is refused, not trusted. Fresh
+  and existing VMs are fixed by the same change; no Lima configuration
+  change, because the stored config of an existing VM never gains one.
+
 - Fixed: `homefield update` coordinates with the sleep/wake watcher and the
   demand scaler, never starts Stopped VMs, rolls VM upgrades back completely,
   and no longer defers an auto-update retry by a whole interval (#330).
