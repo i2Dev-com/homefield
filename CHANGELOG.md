@@ -9,7 +9,20 @@ fail, such as a new guard in the routing expression, bumps the minor version
 (0.1 to 0.2). Compatible changes bump the patch. Merged changes wait on
 `main`, under *Unreleased*, until a release is cut.
 
-## Unreleased
+## v0.6.1 (2026-12-01)
+
+Bumps the patch from v0.6.0, and it is compatible: every change is a fix,
+with no new guard, default or refusal for workflows that pass today.
+Consumers keep their `routing-guard@v0.6.0` pin — this release does not
+change the guard's expression or rules — and `homefield update` (or a
+fresh `install.sh`) moves users to it. The headline fix is the isolation
+probe refusing every Rosetta-enabled VM (#348): without it the release
+would have refused `install` on a fresh VM and every existing VM's
+`upgrade`. Also fixed: `update`'s coordination with the sleep/wake watcher
+and demand scaler (#330), `uninstall`/`reset` leaving orphaned
+LaunchAgents and stale scaler records (#331), `webhook connect`/`report`/
+`cost` ignoring the GitHub host the runner is registered at (#329), and
+`re-register --watch` dying on the first VM it cannot probe (#328).
 
 - Fixed: the isolation probe no longer refuses every Rosetta-enabled VM
   (#348). Since #341, `vm/guest/homefield-mount-count` excluded the
@@ -296,10 +309,10 @@ fail, such as a new guard in the routing expression, bumps the minor version
   deregistration — stays stopped, and a required reboot is left to whatever
   stopped it; a restart that fails after the upgrade fails the run instead
   of reading as success. The isolation probe now verifies the read-only
-  promise of the
-  Rosetta share: `vz-rosetta on /mnt/lima-rosetta` is excluded only while
-  its mount line carries `ro`; a writable share counts as a host mount and
-  refuses the VM (#323).
+  promise of the Rosetta share by attempting a root write into it:
+  `vz-rosetta on /mnt/lima-rosetta` is excluded only while the write fails
+  (Lima's mount line says rw, but the flag is cosmetic — #348); a share that
+  accepts a write counts as a host mount and refuses the VM (#323).
 
 ## v0.6.0 (2026-11-24)
 
