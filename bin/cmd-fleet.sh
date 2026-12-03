@@ -916,7 +916,7 @@ scale_demand() {
 # queued jobs, and everything the secondary's registration needs from it.
 PRIMARY_NAME="" PRIMARY_URL="" PRIMARY_GROUP=""
 PRIMARY_AUTO_ROUTE="" PRIMARY_CPUS="" PRIMARY_MEM="" PRIMARY_MEM_GIB="" PRIMARY_ROWS=""
-PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS=""
+PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
 
 # scale_find_primary <label> <host> <repo>: 0 found, 1 no Running VM serves
 # the demand (the label's runner is on another Mac, or its VM is stopped:
@@ -927,7 +927,7 @@ scale_find_primary() {
   local label="$1" host="$2" repo="$3" list name st rows labels rname rlabels
   PRIMARY_NAME="" PRIMARY_URL="" PRIMARY_GROUP=""
   PRIMARY_AUTO_ROUTE="" PRIMARY_CPUS="" PRIMARY_MEM="" PRIMARY_MEM_GIB="" PRIMARY_ROWS=""
-  PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS=""
+  PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
   list="$(vm_instances)" || return 2
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -995,14 +995,22 @@ scale_find_primary() {
     PRIMARY_PKGS="$(runner_extra_packages)" || return 2
     PRIMARY_HOOKS="$(guest sudo sh -c 'ls /etc/homefield/provision.d 2>/dev/null')" || return 2
     PRIMARY_PRESETS="$(state_get presets)"
+    # The hooks' checksums, for the spare's byte-for-byte comparison
+    # against the shipped ones (a name alone cannot tell a hook the user
+    # edited in place from the shipped one). Only asked when there are
+    # hooks to compare; cksum is the same CRC on the guest and the host.
+    PRIMARY_HOOK_CKSUMS=""
+    if [ -n "$PRIMARY_HOOKS" ]; then
+      PRIMARY_HOOK_CKSUMS="$(guest sudo sh -c 'cksum /etc/homefield/provision.d/*.sh 2>/dev/null')" || return 2
+    fi
     return 0
   done <<<"$list"
   return 1
 }
 
-# preset_hooks_of <name>...: the hook file names the named shipped presets
-# stage into a guest's provision.d, one per line, following `include` lines
-# the way load_presets does — but read-only, so it cannot die the way
+# preset_hooks_of <name>...: the hook files the named shipped presets
+# stage into a guest's provision.d, one `name<TAB>shipped path` pair per
+# line, following `include` lines the way load_presets does — but read-only, so it cannot die the way
 # load_presets can on preset content the scaler did not write: a preset
 # that does not ship, or an include that names one that does not, returns 1
 # and prints nothing, and the caller refuses the create rather than guess.
@@ -1028,7 +1036,7 @@ _preset_hooks_walk() {
   done <"$dir/packages"
   for f in "$dir"/*.sh; do
     [ -e "$f" ] || continue
-    printf '%s\n' "${f##*/}"
+    printf '%s\t%s\n' "${f##*/}" "$f"
   done
   return 0
 }
@@ -1120,7 +1128,8 @@ scale_grow() {
     for pname in ${PRIMARY_PRESETS}; do
       [ -f "$PRESETS/$pname/packages" ] || pok=0
     done
-    local phooks="" pbase pdup="" hout=""
+    local phooks="" pbase pfile pdup="" hout=""
+    local -a pnames=() pfiles=()
     if [ "$pok" = 1 ]; then
       hout="$(preset_hooks_of ${PRIMARY_PRESETS})" || pok=0
     fi
@@ -1128,17 +1137,20 @@ scale_grow() {
       log "fleet watch: the primary ${PRIMARY_NAME} records a preset that no longer ships; add the spare by hand (runbook, \"More runners\")"
       return 0
     fi
-    # The presets' hooks, one per line, with a duplicate (two recorded
-    # presets staging the same hook name, or a preset including another
-    # both record) refusing the create the same way a mismatch does: the
-    # spare would install the hook twice.
-    while IFS= read -r pbase; do
+    # The presets' hooks, one per line with the shipped file each came
+    # from, and a duplicate (two recorded presets staging the same hook
+    # name, or a preset including another both record) refusing the
+    # create the same way a mismatch does: the spare would install the
+    # hook twice.
+    while IFS=$'\t' read -r pbase pfile; do
       [ -n "$pbase" ] || continue
       if printf '%s\n' "$phooks" | grep -Fxq "$pbase"; then
         pdup="$pbase"
       else
         phooks="${phooks:+$phooks
 }$pbase"
+        pnames+=("$pbase")
+        pfiles+=("$pfile")
       fi
     done <<<"$hout"
     local pok2=1
@@ -1152,6 +1164,28 @@ scale_grow() {
     done <<<"$phooks"
     if [ "$pok2" = 0 ] || [ -n "$pdup" ]; then
       log "fleet watch: the primary ${PRIMARY_NAME}'s hooks are not exactly its recorded presets' (a user hook, or a preset that changed since install); add the spare by hand (runbook, \"More runners\")"
+      return 0
+    fi
+    # The spare is staged from the shipped hooks, so the primary's hooks
+    # must be the shipped ones byte for byte: a hook edited in place, or
+    # one a preset update changed without renaming, would give the spare
+    # tools the primary does not have (or the reverse), and jobs would
+    # pass on one runner and fail on the other. cksum is the same CRC on
+    # both sides of the guest boundary.
+    local pok3=1 gline gsum psum i
+    for ((i = 0; i < ${#pnames[@]}; i++)); do
+      psum="$(cksum "${pfiles[i]}" 2>/dev/null)" || psum=""
+      psum="${psum%% *}"
+      gsum=""
+      while IFS= read -r gline; do
+        case "$gline" in
+          *"/${pnames[i]}"*) gsum="${gline%% *}" ;;
+        esac
+      done <<<"$PRIMARY_HOOK_CKSUMS"
+      [ -n "$psum" ] && [ "$gsum" = "$psum" ] || pok3=0
+    done
+    if [ "$pok3" = 0 ]; then
+      log "fleet watch: the primary ${PRIMARY_NAME}'s hooks are not the shipped ones byte for byte (edited in place, or a preset that changed since install); add the spare by hand (runbook, \"More runners\")"
       return 0
     fi
     for pname in ${PRIMARY_PRESETS}; do

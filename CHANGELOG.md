@@ -18,20 +18,22 @@ previously died on, and stops making API calls it cannot act on — no guard,
 default or refusal changes for workflows that pass today.
 
 - Fixed: the demand scaler creates a spare that carries the primary's
-  provisioning hooks (#332). A primary whose `provision.d` holds exactly the
-  hooks its recorded presets ship gets its presets passed to the spare's
+  provisioning hooks (#332). A primary whose `provision.d` holds exactly
+  the hooks its recorded presets ship — the same names and the same
+  contents, compared by checksum — gets its presets passed to the spare's
   `install` (`--preset`), so the spare runs the same hooks; install records
   the preset names it staged (`presets=` in the instance's state file, set
   by `install` and `upgrade`, cleared when no preset is given), and the
   scaler reads that record and re-passes the presets only when the guest's
-  hooks are exactly what those presets currently ship — both directions, so
-  a user hook, a preset that changed since the install, or a hook two
-  recorded presets both stage refuses the create the way an unexplained
-  hook always has, naming the runbook's manual path ("More runners"). A
-  preset that no longer ships refuses too. The reset-base path of
-  `upgrade` still does not re-record the presets (the hooks it stages come
-  from the reset base, not the presets), so a VM upgraded that way is
-  spared only by hand until its next recorded `upgrade`.
+  hooks are exactly what those presets currently ship — names and contents
+  both, so a user hook, a hook edited in place, a preset that changed since
+  the install, or a hook two recorded presets both stage refuses the create
+  the way an unexplained hook always has, naming the runbook's manual path
+  ("More runners"). A preset that no longer ships refuses too. The
+  reset-base path of `upgrade` still does not re-record the presets (the
+  hooks it stages come from the reset base, not the presets), so a VM
+  upgraded that way is spared only by hand until its next recorded
+  `upgrade`.
 
 - Fixed: the scaler's spare-name check compares the name the spare will
   register as (`<LocalHostName>-<instance>`) against GitHub's runner list

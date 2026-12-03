@@ -913,12 +913,15 @@ primary's saved extra apt packages (`--packages`), and `--auto-route` when
 the primary has the fallback on. install has no flag that stages another
 VM's hooks, so the spare carries the primary's hooks through the presets
 `install` recorded for it: when the primary's `provision.d` holds exactly
-the hooks those presets ship, the create passes them again (`--preset`) and
+the hooks those presets ship — the same names and the same contents,
+checked by checksum — the create passes them again (`--preset`) and
 the spare runs the same hooks. A hook the recorded presets do not explain —
-a user hook ([Adding tools](#adding-tools)), a preset that changed since the
-install, or a VM whose state carries no preset record — is a hook the scaler
-cannot give the spare (a spare without it would take jobs whose tools it
-does not have), so the create is refused and the tick names the runbook's
+a user hook ([Adding tools](#adding-tools)), a hook edited in place, a
+preset that changed since the install, or a VM whose state carries no
+preset record — is a hook the scaler
+cannot give the spare (a spare without it — or with the shipped version of
+a hook the primary has customized — would take jobs whose tools it does
+not have), so the create is refused and the tick names the runbook's
 manual path ("More runners") instead. The
 spare's record matches on url and group too, so a stopped spare from
 another registration on the same host is not booted for this demand.

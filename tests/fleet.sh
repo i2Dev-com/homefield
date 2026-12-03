@@ -364,9 +364,12 @@ state_get() {
 
 # The grow path reads the primary's hooks and saved packages through the
 # guest: the test answers from GUEST_LS (the provision.d listing,
-# newline-separated) and GUEST_PKGS_LIST (the saved extra packages).
+# newline-separated), GUEST_CKSUMS (the hooks' cksum lines, the way the
+# guest's cksum prints them) and GUEST_PKGS_LIST (the saved extra
+# packages).
 guest() {
   case "$*" in
+    *cksum*) printf '%s\n' "${GUEST_CKSUMS:-}" ;;
     *provision.d*) printf '%s\n' "${GUEST_LS:-}" ;;
     *extra-packages*) printf '%s' "${GUEST_PKGS_LIST:-}" ;;
     *) return 0 ;;
@@ -1150,6 +1153,7 @@ record "grow: a stale registration in the same case skips the name too" "0/1" \
 # ship, and refuses a hook they do not explain (a user hook, or a preset
 # that changed since install).
 GUEST_LS=$'50-awscli.sh\n60-nodejs.sh'
+GUEST_CKSUMS="$(cksum "$ROOT"/vm/presets/hosted/*.sh)"
 STATE_PRESETS="hosted"
 GH_ROWS=""
 rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
@@ -1161,12 +1165,34 @@ record "grow: the spare is created with the primary's presets" "1" \
 # Two recorded presets: the record is one space-separated line, and the
 # spare gets both --preset flags in the record's order.
 GUEST_LS=$'50-awscli.sh\n60-nodejs.sh\n70-buildx-rosetta.sh'
+GUEST_CKSUMS="$(cksum "$ROOT"/vm/presets/hosted/*.sh "$ROOT"/vm/presets/buildx-rosetta/*.sh)"
 STATE_PRESETS="hosted buildx-rosetta"
 rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
 : >"$calls"
 rc=0; fleet_watch_tick >/dev/null 2>&1 || rc=$?
 record "grow: two recorded presets are both passed, in the record's order" "1" \
   "$(called 'scale:install --instance homefield-1-scale .*--preset hosted --preset buildx-rosetta')"
+
+# A hook edited in place keeps its name, so the name checks pass — but
+# the spare would be staged from the shipped hook, and jobs would pass on
+# the primary and fail on the spare (or the reverse). The checksums are
+# compared, and a mismatch refuses the create.
+GUEST_LS=$'50-awscli.sh\n60-nodejs.sh'
+GUEST_CKSUMS="999999999 100 /etc/homefield/provision.d/60-nodejs.sh"
+STATE_PRESETS="hosted"
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
+record "grow: a hook edited in place refuses the create" "0/yes" \
+  "$(called '^scale:install')/$(has "$out" 'byte for byte')"
+
+GUEST_LS=$'50-awscli.sh\n60-nodejs.sh'
+GUEST_CKSUMS=""
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
+record "grow: hook checksums the guest cannot answer refuse the create" "0/yes" \
+  "$(called '^scale:install')/$(has "$out" 'byte for byte')"
 
 GUEST_LS=$'50-awscli.sh\n60-nodejs.sh\n99-my-tool.sh'
 rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
@@ -1198,7 +1224,7 @@ rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
 record "grow: hooks that are not the recorded preset's refuse the create" "0/yes" \
   "$(called '^scale:install')/$(has "$out" 'not exactly its recorded presets')"
 
-unset GUEST_LS GUEST_PKGS_LIST STATE_PRESETS GH_ROWS
+unset GUEST_LS GUEST_PKGS_LIST GUEST_CKSUMS STATE_PRESETS GH_ROWS
 rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries" \
   "$HOMEFIELD_STATE_DIR/routing" "$HOME/.lima/homefield-1/lima.yaml"
 
