@@ -1158,6 +1158,16 @@ rc=0; fleet_watch_tick >/dev/null 2>&1 || rc=$?
 record "grow: the spare is created with the primary's presets" "1" \
   "$(called 'scale:install --instance homefield-1-scale .*--preset hosted')"
 
+# Two recorded presets: the record is one space-separated line, and the
+# spare gets both --preset flags in the record's order.
+GUEST_LS=$'50-awscli.sh\n60-nodejs.sh\n70-buildx-rosetta.sh'
+STATE_PRESETS="hosted buildx-rosetta"
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; fleet_watch_tick >/dev/null 2>&1 || rc=$?
+record "grow: two recorded presets are both passed, in the record's order" "1" \
+  "$(called 'scale:install --instance homefield-1-scale .*--preset hosted --preset buildx-rosetta')"
+
 GUEST_LS=$'50-awscli.sh\n60-nodejs.sh\n99-my-tool.sh'
 rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
 : >"$calls"

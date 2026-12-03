@@ -999,8 +999,13 @@ cmd_install() {
   # passes them again when it creates a spare for this VM's demand, so a
   # preset-staged spare carries the primary's hooks. A reinstall without
   # presets clears the record (an empty value), the way the hooks
-  # themselves would be gone.
-  state_set presets "${presets[*]}"
+  # themselves would be gone. The length guard is bash 3.2's: ${presets[*]}
+  # on an empty array reads as unbound under set -u there.
+  if [ ${#presets[@]} -gt 0 ]; then
+    state_set presets "${presets[*]}"
+  else
+    state_set presets ""
+  fi
   # The automatic hosted fallback follows the VM's stop/start (host-side
   # only): 1 makes plain `stop` route the routed repositories to hosted and
   # plain `start` route them back.

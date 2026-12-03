@@ -1114,10 +1114,12 @@ scale_grow() {
       return 0
     fi
     local pname pok=1
-    while IFS= read -r pname; do
-      [ -n "$pname" ] || continue
+    # The record is one space-separated line (the state file's shape), so
+    # the names are split the way install joined them — a line-wise read
+    # would see one preset named "hosted buildx-rosetta".
+    for pname in ${PRIMARY_PRESETS}; do
       [ -f "$PRESETS/$pname/packages" ] || pok=0
-    done <<<"$PRIMARY_PRESETS"
+    done
     local phooks="" pbase pdup="" hout=""
     if [ "$pok" = 1 ]; then
       hout="$(preset_hooks_of ${PRIMARY_PRESETS})" || pok=0
@@ -1152,10 +1154,9 @@ scale_grow() {
       log "fleet watch: the primary ${PRIMARY_NAME}'s hooks are not exactly its recorded presets' (a user hook, or a preset that changed since install); add the spare by hand (runbook, \"More runners\")"
       return 0
     fi
-    while IFS= read -r pname; do
-      [ -n "$pname" ] || continue
+    for pname in ${PRIMARY_PRESETS}; do
       preset_argv+=(--preset "$pname")
-    done <<<"$PRIMARY_PRESETS"
+    done
     log "fleet watch: the spare will carry the primary's presets: ${PRIMARY_PRESETS}"
   fi
   local cap="${HOMEFIELD_SCALE_MAX:-4}"
