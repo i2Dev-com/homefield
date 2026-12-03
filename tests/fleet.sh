@@ -526,7 +526,21 @@ record "the restore retry: a Running online auto_route VM restores flipped repos
 # the wake's second round is waited out, not given up on — one slow boot
 # must not spend the whole wake on a single wait. The stub answers offline
 # for the first runner-list poll, online after; the polls are counted in the
-# suite's call log, because the tick runs in a command substitution.
+# suite's call log, because the tick runs in a command substitution. The
+# clock is controlled: the tick reads `date +%s` (the demand wait, the
+# last-tick record), and the suite's rule is that tests never observe the
+# host's clock — the fixture's queued-since and the tick's now come from
+# the same fixed epoch, so the queued job has always waited ~1000 s.
+mkdir -p "$TMP/bin-clock"
+cat > "$TMP/bin-clock/date" <<'EOF'
+#!/usr/bin/env bash
+case "${1-}" in
+  +%s) printf '%s\n' "${CLOCK_EPOCH:-1700000000}" ;;
+  *) echo "date stub: unexpected: $*" >&2; exit 99 ;;
+esac
+EOF
+chmod +x "$TMP/bin-clock/date"
+CLOCK_EPOCH=1700000000
 runner_on_github() {
   printf 'wake-poll\n' >>"$calls"
   if [ "$(called '^wake-poll$')" -le "${WAKE_OFFLINE_FIRST:-0}" ]; then
@@ -538,11 +552,11 @@ runner_on_github() {
 }
 HOMEFIELD_SCALE_ZERO=""
 VM1_STATUS="Stopped"
-QUEUED_SINCE="$(( $(date +%s) - 1000 ))"
+QUEUED_SINCE="$((CLOCK_EPOCH - 1000))"
 printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
 printf 'homefield-1|https://github.com/org/repo|homefield-ci|1\n' >"$RECORDS/scale-dark"
 : >"$calls"
-rc=0; out="$(HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
+rc=0; out="$(PATH="$TMP/bin-clock:$PATH" HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
   HOMEFIELD_WATCH_WAKE_BACKOFF=0 WAKE_OFFLINE_FIRST=1 fleet_watch_tick 2>&1)" || rc=$?
 record "the wake's rounds wait out a slow runner: started and restored" "1/1/0" \
   "$(called '^scale:start --instance homefield-1$')/$(called '^restore:https://github.com/org/repo:mac-1$')/$(nonzero "$rc")"
@@ -552,14 +566,16 @@ record "...the runner was polled twice before it came online" "2" "$(called '^wa
 # rounds, the start still counts (the VM is up), and the tick fails loudly.
 printf 'homefield-1|https://github.com/org/repo|homefield-ci|1\n' >"$RECORDS/scale-dark"
 : >"$calls"
-rc=0; out="$(HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
+rc=0; out="$(PATH="$TMP/bin-clock:$PATH" HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
   HOMEFIELD_WATCH_WAKE_BACKOFF=0 WAKE_OFFLINE_FIRST=99 fleet_watch_tick 2>&1)" || rc=$?
 record "the wake offline through every round: no restore, the tick fails" "0/nonzero/yes" \
   "$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'not online after its wait rounds')"
 record "...the VM the start landed still drops its dark line" "no" \
   "$(grep -q '^homefield-1|' "$RECORDS/scale-dark" 2>/dev/null && echo yes || echo no)"
-# Restore the suite's always-online stub for the sections below.
+# Restore the suite's always-online stub for the sections below (a
+# suite-wide controlled clock is tracked in #357).
 runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
+unset CLOCK_EPOCH
 
 # 16. A stop that exits nonzero but stopped the VM anyway (the fallback's
 # flip could not be proven) still counts as dark: the dark line is written
