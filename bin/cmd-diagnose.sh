@@ -204,6 +204,20 @@ dg_collect_watcher() {
     DG_WATCHER="failed"
     dg_hint "the route watcher's last run (${RW_LAST_MODE} at ${RW_LAST_RUN_AT}) did not finish; the repositories it did not reach keep their routing until the next start or wake — see $(route_watcher_log_file)"
   fi
+  # The pending restores (#342): entries still in autoflip are routed
+  # repositories on hosted runners. Only a VM that is up turns that into a
+  # problem — a stopped VM's entries are the documented wait for the next
+  # start — and only when the runner's URL is known, because the entries are
+  # matched against its registration scope.
+  if [ "$DG_VM_STATUS" = "Running" ] && [ -n "$DG_URL" ] && pending_restore_count "$DG_URL"; then
+    if [ "$PENDING_RESTORE" -gt 0 ]; then
+      local w="repositories" verb="are"
+      if [ "$PENDING_RESTORE" = 1 ]; then w="repository"; verb="is"; fi
+      dg_problem pending-restore \
+        "${PENDING_RESTORE} ${w} ${verb} still on hosted runners while VM ${INSTANCE} is up: a wake or start's restore did not land" \
+        "bin/homefield start --instance ${INSTANCE} (or the demand scaler's next tick) retries the restore"
+    fi
+  fi
   return 0
 }
 

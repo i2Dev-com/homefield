@@ -619,6 +619,37 @@ diag "${healthy[@]}" --
 record "auto_route=0: no watcher line, exit 0" "0/no" \
   "$rc/$(has "$out" 'Route watcher')"
 
+# The pending restores (#342): entries still in autoflip are routed
+# repositories on hosted runners. The VM is Running here, so a pending
+# entry is a failed wake or start's restore — a problem with the fix, and
+# the summary counts it.
+printf 'auto_route=1\n' >"$state_dir/homefield.state"
+printf 'homefield-ci acme/api github.com\n' >"$state_dir/autoflip"
+diag "${healthy[@]}" --
+record "a pending restore while the VM is up: a problem with the fix, exit 1" "1/yes/yes" \
+  "$rc/$(has "$out" '1 repository is still on hosted runners while VM homefield is up')/$(has "$out" 'bin/homefield start --instance homefield')"
+record "...the summary names the problem" "yes" "$(has "$out" 'Summary: 1 problem found.')"
+
+diag "${healthy[@]}" -- --json
+record "...--json carries the problem and its check name" "yes/yes" \
+  "$(has "$out" '"check": "pending-restore"')/$(has "$out" 'still on hosted runners')"
+
+# An entry outside the runner's registration scope is another runner's: no
+# problem.
+printf 'homefield-ci other/api github.com\n' >"$state_dir/autoflip"
+diag "${healthy[@]}" --
+record "an out-of-scope entry: no pending-restore problem, exit 0" "0/no" \
+  "$rc/$(has "$out" 'pending-restore')"
+
+# A stopped VM's entries are the documented wait for the next start, not a
+# problem: diagnose skips the guest checks and the runner's URL is unknown.
+# (A stopped VM is its own diagnose problem, so the exit is still 1 — the
+# assertion is that no pending-restore problem joins it.)
+printf 'homefield-ci acme/api github.com\n' >"$state_dir/autoflip"
+diag "${healthy[@]}" LIMA_STATUS=Stopped --
+record "a pending restore while the VM is down: no pending-restore problem" "1/no" \
+  "$rc/$(has "$out" 'pending-restore')"
+
 rm -rf "$state_dir" "$home/Library/LaunchAgents"
 
 summary

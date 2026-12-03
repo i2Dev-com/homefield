@@ -386,6 +386,74 @@ route_start_restore() {
   return "$rc"
 }
 
+# wake_wait_online <url> <id>: the wake paths' shared online wait. One round
+# polls every 5 s for up to HOMEFIELD_WATCH_WAKE_WAIT seconds (default 120)
+# for GitHub to list the runner online; HOMEFIELD_WATCH_WAKE_ROUNDS rounds
+# (default 2) run with a HOMEFIELD_WATCH_WAKE_BACKOFF pause (default 30 s)
+# between them, so one slow boot does not spend the whole wake on a single
+# wait — the 2026-11-22 wake gave up at 120 s and left the flipped
+# repositories hosted for a day (#342). A round re-asks GitHub from scratch:
+# the runner may need the whole budget, or come up in the backoff. Returns 0
+# when the runner is online, 1 when every round ran out — the caller says
+# what the give-up means for the flipped repositories.
+wake_wait_online() {
+  local url="$1" id="$2" rounds wait backoff waited round
+  rounds="${HOMEFIELD_WATCH_WAKE_ROUNDS:-2}"
+  case "$rounds" in '' | *[!0-9]*) rounds=2 ;; esac
+  [ "$rounds" -ge 1 ] || rounds=1
+  wait="${HOMEFIELD_WATCH_WAKE_WAIT:-120}"
+  case "$wait" in '' | *[!0-9]*) wait=120 ;; esac
+  backoff="${HOMEFIELD_WATCH_WAKE_BACKOFF:-30}"
+  case "$backoff" in '' | *[!0-9]*) backoff=30 ;; esac
+  for ((round = 1; round <= rounds; round++)); do
+    waited=0
+    while [ "$waited" -lt "$wait" ]; do
+      if runner_on_github "$url" "$id" && [ "$RUNNER_GH_STATUS" = online ]; then
+        return 0
+      fi
+      adopt_nap 5
+      waited=$((waited + 5))
+    done
+    if [ "$round" -lt "$rounds" ]; then
+      echo "homefield: the runner is still not online after ${wait}s (round ${round} of ${rounds}); waiting ${backoff}s and retrying" >&2
+      adopt_nap "$backoff"
+    fi
+  done
+  return 1
+}
+
+# pending_restore_count <url>: how many autoflip entries wait for the runner
+# at <url> — the repositories the automatic fallback flipped to hosted that
+# no start, wake or tick has brought back yet. Matched by host and
+# registration scope, the way route_start_restore matches: the stop side only
+# ever flips that scope, so anything else in the file is another runner's.
+# The label is not checked — the count answers "how many of this Mac's routed
+# repositories are still on hosted runners", not "which VM will restore
+# them": a multi-VM Mac shares the file, and an entry waiting for a stopped
+# VM's label still counts here. Read-only, no GitHub ask: status and
+# diagnose call it for a VM that is up, where a pending entry is a failed
+# wake or start, not the normal wait for the next one (#342). Sets
+# PENDING_RESTORE to the count (0 when nothing waits); 1 when the file cannot
+# be read, with PENDING_RESTORE empty — the callers say nothing then.
+# shellcheck disable=SC2034  # read by cmd-install.sh's status and cmd-diagnose.sh
+PENDING_RESTORE=""
+pending_restore_count() {
+  local url="$1" label repo rhost count=0 owner host
+  PENDING_RESTORE=""
+  [ -f "$(autoflip_file)" ] || { PENDING_RESTORE=0; return 0; }
+  host="$(github_host "$url")"
+  owner="$(scope_owner "$url")"
+  while read -r label repo rhost _; do
+    [ -n "$repo" ] || continue
+    [ "${rhost:-github.com}" = "$host" ] || continue
+    in_scope "$repo" "$owner" || continue
+    count=$((count + 1))
+  done <"$(autoflip_file)" || return 1
+  # shellcheck disable=SC2034  # read by cmd-install.sh's status and cmd-diagnose.sh
+  PENDING_RESTORE="$count"
+  return 0
+}
+
 # routing_label <labels>: the runner's routing label — the first label that
 # is not one of the standard labels GitHub gives every self-hosted runner.
 # Empty when there is none (nothing can be routed to such a runner).

@@ -213,6 +213,31 @@ record "status with the agent installed: the last run, and where the log is" "0/
 printf 'auto_route=0\n' >"$work/state/homefield.state"
 status HOMEFIELD_STATE_DIR="$work/state" HOMEFIELD_LAUNCH_AGENTS_DIR="$work/la" SETTING_OUT='my-mac-homefield\nhttps://github.com/acme\n42\n'
 record "status with auto_route=0: no watcher line" "0/no" "$rc/$(has "$out" 'route watcher')"
+
+# The pending restores (#342): entries still in autoflip are routed
+# repositories on hosted runners. The harness's VM is Running, so a pending
+# entry is a failed wake or start's restore — the line says so, with the fix.
+printf 'auto_route=1\n' >"$work/state/homefield.state"
+printf 'homefield-ci acme/api github.com\n' >"$work/state/autoflip"
+status HOMEFIELD_STATE_DIR="$work/state" HOMEFIELD_LAUNCH_AGENTS_DIR="$work/la" SETTING_OUT='my-mac-homefield\nhttps://github.com/acme\n42\n'
+record "status with a pending restore, the VM up: the line names the count and the fix" "0/yes/yes" \
+  "$rc/$(has "$out" 'pending restore: 1 repository is still on hosted runners while this VM is up')/$(has "$out" 'bin/homefield start --instance homefield')"
+
+# A second entry, and one outside the runner's scope: only the scope's count.
+printf 'homefield-ci acme/web github.com\nhomefield-ci other/api github.com\n' >>"$work/state/autoflip"
+status HOMEFIELD_STATE_DIR="$work/state" HOMEFIELD_LAUNCH_AGENTS_DIR="$work/la" SETTING_OUT='my-mac-homefield\nhttps://github.com/acme\n42\n'
+record "status with two pending in scope, one outside: only the scope's count" "0/yes/no" \
+  "$rc/$(has "$out" 'pending restore: 2 repositories are still on hosted runners')/$(has "$out" 'other/api')"
+
+# Nothing waiting: no line.
+printf 'homefield-ci other/api github.com\n' >"$work/state/autoflip"
+status HOMEFIELD_STATE_DIR="$work/state" HOMEFIELD_LAUNCH_AGENTS_DIR="$work/la" SETTING_OUT='my-mac-homefield\nhttps://github.com/acme\n42\n'
+record "status with only out-of-scope entries: no pending line" "0/no" "$rc/$(has "$out" 'pending restore')"
+
+printf 'auto_route=0\n' >"$work/state/homefield.state"
+printf 'homefield-ci acme/api github.com\n' >"$work/state/autoflip"
+status HOMEFIELD_STATE_DIR="$work/state" HOMEFIELD_LAUNCH_AGENTS_DIR="$work/la" SETTING_OUT='my-mac-homefield\nhttps://github.com/acme\n42\n'
+record "status with auto_route=0: no pending line" "0/no" "$rc/$(has "$out" 'pending restore')"
 rm -rf "$work/state" "$work/la"
 
 summary

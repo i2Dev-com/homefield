@@ -1543,6 +1543,22 @@ st_render_human() {
   # whether the agent is installed and what the last run did.
   if [ "$(state_get auto_route)" = "1" ]; then
     route_watcher_status_line
+    # The fallback's pending restores (#342): entries still in autoflip are
+    # routed repositories on hosted runners. While this VM is down they wait
+    # for the next start — the documented state; while it is up, some wake
+    # or start's restore did not land, which is the silent hosted downgrade
+    # this line exists to surface.
+    if [ -n "$ST_URL" ] && pending_restore_count "$ST_URL"; then
+      if [ "$PENDING_RESTORE" -gt 0 ]; then
+        local w="repositories" verb="are"
+        if [ "$PENDING_RESTORE" = 1 ]; then w="repository"; verb="is"; fi
+        if [ "$ST_STATUS" = "Running" ]; then
+          echo "pending restore: ${PENDING_RESTORE} ${w} ${verb} still on hosted runners while this VM is up (a wake or start's restore did not land; bin/homefield start --instance ${INSTANCE} or the demand scaler's next tick retries it)"
+        else
+          echo "pending restore: ${PENDING_RESTORE} ${w} wait for the next start (or the Mac's next wake) to bring them back"
+        fi
+      fi
+    fi
   fi
   case "$ST_JOB" in
     running) echo "job: running" ;;
@@ -1601,6 +1617,14 @@ st_render_json() {
   fi
   if [ "$(state_get auto_route)" = "1" ]; then
     printf '  "route_watcher": %s,\n' "$(route_watcher_json)"
+    # The pending restores (#342): the count of autoflip entries still
+    # waiting, or null when the runner's URL is unknown (the scope the
+    # entries are matched against cannot be read).
+    if [ -n "$ST_URL" ] && pending_restore_count "$ST_URL"; then
+      printf '  "pending_restore": %s,\n' "$PENDING_RESTORE"
+    else
+      printf '  "pending_restore": null,\n'
+    fi
   fi
   printf '  "loopback": {"state": %s, "detail": %s}\n' \
     "$(json_str "$ST_LB_STATE")" "$(json_nstr "$ST_LB_DETAIL")"

@@ -793,9 +793,11 @@ route_watch_sleep_single() {
 # not running when the Mac slept — stopped by hand, or scaled dark — and
 # stays down: a stop's own paths bring it back (the explicit start, or the
 # tick's wake on demand for a dark line), not the Mac's next wake. The waits
-# are bounded (HOMEFIELD_WATCH_WAKE_WAIT, default 120 s): a VM that does not
-# come back keeps its entries for the next start or the next wake, and the
-# run says so loudly.
+# are bounded (wake_wait_online: HOMEFIELD_WATCH_WAKE_WAIT per round, default
+# 120 s, HOMEFIELD_WATCH_WAKE_ROUNDS rounds with a backoff between them): a
+# VM that does not come back keeps its entries for the next start or the
+# next wake, and the run says so loudly. The wake's second chance for the
+# entries is route_watch_restore_retry, after every VM's own wake.
 route_watch_wake_single() {
   vm_lookup
   if [ -z "$VM_STATUS" ]; then
@@ -839,22 +841,52 @@ route_watch_wake_single() {
     echo "homefield: could not read VM ${INSTANCE}'s runner identity; its flipped repositories stay hosted until the next start" >&2
     return 1
   fi
-  local online=0 waited=0 total="${HOMEFIELD_WATCH_WAKE_WAIT:-120}"
-  case "$total" in '' | *[!0-9]*) total=120 ;; esac
-  while [ "$waited" -lt "$total" ]; do
-    if runner_on_github "$RS_URL" "$RS_ID" && [ "$RUNNER_GH_STATUS" = online ]; then
-      online=1
-      break
-    fi
-    adopt_nap 5
-    waited=$((waited + 5))
-  done
-  if [ "$online" != 1 ]; then
-    echo "homefield: VM ${INSTANCE}'s runner is not online after ${total}s; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))" >&2
+  if ! wake_wait_online "$RS_URL" "$RS_ID"; then
+    echo "homefield: VM ${INSTANCE}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))" >&2
     return 1
   fi
   log "VM ${INSTANCE}: the Mac is awake; routing its flipped repositories back to local"
   route_start_restore "$RS_URL" "$RS_NAME"
+}
+
+# route_watch_restore_retry: the wake's second chance for the flipped
+# repositories (#342). A wake whose online wait ran out — a slow boot —
+# leaves its autoflip entries for the next start or wake, and between those
+# nothing looked again: the 2026-11-22 wake gave up at 120 s and i2dev and
+# snap ran hosted for a day. After the per-VM wakes, every VM that is up
+# with the automatic fallback on and its runner listed online gets its
+# pending entries restored, the way the demand scaler's tick restores them
+# for the fleet path: a VM Lima says is Running is up all the same, and
+# entries waiting while a runner takes jobs are the silent hosted downgrade
+# the wake exists to undo. Only the entries the runner can serve are
+# restored (route_start_restore's own checks); a runner that is not online
+# yet is left for the next wake — restoring to it would point jobs at
+# nothing. Failures add to the run's exit status and never clear it: the
+# per-VM wake's own failure stands, the way the scaler's tick keeps a failed
+# result when its restore retry healed the routing.
+route_watch_restore_retry() {
+  local list name rc=0 saved_instance="$INSTANCE"
+  # An explicit --instance wake covers that VM only; the default covers
+  # every HomeField VM on this Mac (vm_dispatch's own rule).
+  if [ "$EXPLICIT_INSTANCE" = 1 ]; then
+    list="$INSTANCE"
+  elif ! list="$(vm_instances)"; then
+    return 0
+  fi
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    INSTANCE="$name"
+    [ "$(vm_status_of "$name")" = "Running" ] || continue
+    [ "$(state_get auto_route)" = "1" ] || continue
+    load_runner_settings
+    if [ -n "$RS_NAME" ] && [ -n "$RS_URL" ] && [ -n "$RS_ID" ]; then
+      if runner_on_github "$RS_URL" "$RS_ID" && [ "$RUNNER_GH_STATUS" = online ]; then
+        route_start_restore "$RS_URL" "$RS_NAME" || rc=1
+      fi
+    fi
+  done <<<"$list"
+  INSTANCE="$saved_instance"
+  return "$rc"
 }
 
 # cmd_route_watch <sleep|wake>: one watcher run. The per-VM work goes through
@@ -899,6 +931,15 @@ cmd_route_watch() {
     export ROUTE_EXCLUDE_RUNNERS
   fi
   vm_dispatch "route-watch" "route_watch_${mode}_single" "$mode" || rc=1
+  # The wake's second chance for the flipped repositories: a per-VM wake
+  # whose online wait ran out leaves its entries for the next start or wake;
+  # before this run ends, every VM that is up with its runner online gets
+  # its pending entries restored (#342). The sleep side has nothing to
+  # restore — its work is the flip, and a failed flip's repositories stay
+  # routed local, the status quo.
+  if [ "$mode" = wake ]; then
+    route_watch_restore_retry || rc=1
+  fi
   route_watcher_record "$mode" "$rc" || rc=1
   if [ "${HOMEFIELD_ONE_OF_MANY:-0}" != 1 ]; then
     route_watcher_running_clear
