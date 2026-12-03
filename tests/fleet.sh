@@ -987,7 +987,7 @@ record "prune: a VM with no lines is a no-op" "0" "$(scale_records_prune homefie
 # pid, so a plain sleep would be read as a recycled pid and stolen.
 printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >"$RECORDS/scale-dark"
 mkdir -p "$RECORDS/scale.lock"
-bash -c 'exec -a "homefield fleet watch --max-ticks 1" sleep 30' &
+bash -c "exec -a '$ROOT/bin/homefield fleet watch --max-ticks 1' sleep 30" &
 LOCKPID=$!
 printf '%s\n' "$LOCKPID" >"$RECORDS/scale.lock/pid"
 prune_rc=0
@@ -1012,6 +1012,25 @@ record "prune: a recycled pid's lock is stolen, the prune lands" "0/no/no" \
 kill "$LOCKPID" 2>/dev/null || :
 wait "$LOCKPID" 2>/dev/null || :
 rm -rf "$RECORDS/scale.lock"
+# The lock is not the tick's alone: update holds it for its whole apply,
+# and the uninstall/reset prune holds it while it rewrites the records —
+# so a contender stands down for any live homefield command. A narrower
+# match would let a tick steal the lock from a live update mid-apply, the
+# interleaving the lock exists to prevent (#330).
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >"$RECORDS/scale-dark"
+mkdir -p "$RECORDS/scale.lock"
+bash -c "exec -a '$ROOT/bin/homefield update' sleep 30" &
+LOCKPID=$!
+printf '%s\n' "$LOCKPID" >"$RECORDS/scale.lock/pid"
+prune_rc=0
+HOMEFIELD_SCALE_PRUNE_WAIT=2 scale_records_prune homefield-1 >/dev/null 2>&1 || prune_rc=$?
+record "prune: a live update's lock makes it stand down too" "2/yes/yes" \
+  "$prune_rc/$([ -s "$RECORDS/scale-dark" ] && echo yes || echo no)/$([ -d "$RECORDS/scale.lock" ] && echo yes || echo no)"
+kill "$LOCKPID" 2>/dev/null || :
+wait "$LOCKPID" 2>/dev/null || :
+rm -rf "$RECORDS/scale.lock"
+prune_rc=0
+scale_records_prune homefield-1 >/dev/null 2>&1 || prune_rc=$?
 record "prune: with the lock free it prunes and releases the lock" "0/no/no" \
   "$prune_rc/$([ -s "$RECORDS/scale-dark" ] && echo yes || echo no)/$([ -d "$RECORDS/scale.lock" ] && echo yes || echo no)"
 rm -f "$RECORDS/scale" "$RECORDS/scale-primaries" "$RECORDS/scale-dark"

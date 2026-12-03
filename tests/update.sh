@@ -441,7 +441,7 @@ mkdir -p "$CASE_DIR/state/route-watcher/scale.lock"
 # The lock owner is a process whose command line is the tick's — the
 # acquire checks the command line, not just the pid, so this suite's own
 # shell would be read as a recycled pid and the lock stolen.
-bash -c 'exec -a "homefield fleet watch --max-ticks 1" sleep 30' &
+bash -c "exec -a '$REPO_ROOT/bin/homefield fleet watch --max-ticks 1' sleep 30" &
 LOCKPID=$!
 printf '%s\n' "$LOCKPID" >"$CASE_DIR/state/route-watcher/scale.lock/pid"
 out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=31000 run_update --auto)"; rc=$?

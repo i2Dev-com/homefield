@@ -1968,7 +1968,7 @@ mkdir -p "$state/route-watcher/scale.lock"
 # The lock owner is a process whose command line is the tick's — the
 # acquire checks the command line, not just the pid, so a plain sleep or
 # this suite's own shell would be read as a recycled pid and stolen.
-bash -c 'exec -a "homefield fleet watch --max-ticks 1" sleep 30' &
+bash -c "exec -a '$ROOT/bin/homefield fleet watch --max-ticks 1' sleep 30" &
 LOCKPID=$!
 printf '%s\n' "$LOCKPID" >"$state/route-watcher/scale.lock/pid"
 hf LIMA_ROWS=$'homefield Running\nsecond Running\n' LIMA_HOME="$work/home/.lima" \

@@ -45,12 +45,16 @@ default or refusal changes for workflows that pass today.
   and trailing comments (`memory: "8GiB" # the build VM`) instead of
   refusing the tick (#332).
 
-- Fixed: the scaler's lock no longer treats a recycled pid as a live tick
-  (#332). The lock owner is now proven by its command line (a `fleet watch`
-  process), the way the webhook receiver already proves its own: a pid left
-  behind by a killed tick and reused by an unrelated process no longer
-  blocks scaling and record writes for that process's lifetime, and the
-  tick releases its lock on exit.
+- Fixed: the scaler's lock no longer treats a recycled pid as a live owner
+  (#332). The lock owner is now proven by its command line (a live
+  homefield command — the tick, an `update` mid-apply, or the
+  `uninstall`/`reset` prune; the lock is all three's), the way the webhook
+  receiver already proves its own tick pid file: a pid left behind by a
+  killed tick and reused by an unrelated process no longer blocks scaling
+  and record writes for that process's lifetime, and the tick releases its
+  lock on exit. A narrower owner match would have let a tick steal the
+  lock from a live `update` or prune — the interleaving the lock exists to
+  prevent (#330).
 
 - Fixed: the tick's own scale-to-zero stops are not woken in the same tick
   (#332). The stop proved each VM idle (no job for the whole cooldown), so

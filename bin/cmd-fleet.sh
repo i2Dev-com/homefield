@@ -1572,10 +1572,13 @@ fleet_watch_status_line() {
 # (the watcher's sleep-side kill) is reclaimed from its dead pid, the way
 # preflight's image cache lock works. A pid that answers kill -0 can still
 # be a recycled one — an unrelated live process that inherited the number —
-# so the command line is asked too: only a process running the scaler's
-# tick counts as the owner, the same check the webhook receiver applies to
-# its tick pid file. Without it a recycled pid stands the scaler down for
-# as long as the unrelated process lives. A contender that cannot take the
+# so the command line is asked too: only a live homefield command counts as
+# the owner (the lock is the tick's, update's whole apply, and the
+# uninstall/reset prune's), the same shape of check the webhook receiver
+# applies to its tick pid file. Without it a recycled pid stands the scaler
+# down for as long as the unrelated process lives, and a narrower match
+# would let a tick steal the lock from a live update or prune — the
+# interleaving the lock exists to prevent. A contender that cannot take the
 # lock stands down: the demand is still queued, and the next interval's
 # tick answers it.
 scale_tick_lock_acquire() {
@@ -1593,9 +1596,15 @@ scale_tick_lock_acquire() {
         cmd="$(ps -p "$pid" -o command= 2>/dev/null)" || cmd=""
       fi
       case "$cmd" in
-        *"fleet watch"*)
+        *"bin/homefield "*)
           # A live owner: stand down rather than wait out its tick — the
-          # demand is still queued, and the next interval's tick answers it.
+          # demand is still queued, and the next interval's tick answers
+          # it. The lock is not the tick's alone: update holds it for its
+          # whole apply and the uninstall/reset prune holds it while it
+          # rewrites the records, so the owner is any live homefield
+          # command, not only a fleet watch. A recycled pid — an
+          # unrelated process that inherited the number — is not one, and
+          # only a stood-down interval is lost to a lookalike.
           return 1
           ;;
         *)
