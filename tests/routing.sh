@@ -1557,11 +1557,12 @@ record "...the plist re-resolves python3 at every start (it survives python3 mov
 # The operator's tuning at install time reaches the agent: launchd does not
 # inherit a shell's environment, so every HOMEFIELD_WATCH_* the docs document
 # must be baked into the plist's own environment block.
-iharness_env=(HOMEFIELD_WATCH_SLEEP_BUDGET=7 HOMEFIELD_WATCH_WAKE_WAIT=9 HOMEFIELD_WATCH_WAKE_BUDGET=300)
+iharness_env=(HOMEFIELD_WATCH_SLEEP_BUDGET=7 HOMEFIELD_WATCH_WAKE_WAIT=9 HOMEFIELD_WATCH_WAKE_BUDGET=300 \
+  HOMEFIELD_WATCH_WAKE_ROUNDS=4 HOMEFIELD_WATCH_WAKE_BACKOFF=11)
 iharness cmd_install --url https://github.com/acme --org --auto-route
 plist_env="$work/home/Library/LaunchAgents/com.homefield.route-watcher.plist"
-record "...the watcher budgets the operator set at install time reach the agent" "yes/yes/yes" \
-  "$(grep -q '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" && grep -A1 '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" | grep -q '<string>7</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_WAIT</key>' "$plist_env" | grep -q '<string>9</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_BUDGET</key>' "$plist_env" | grep -q '<string>300</string>' && echo yes || echo no)"
+record "...the watcher budgets the operator set at install time reach the agent" "yes/yes/yes/yes/yes" \
+  "$(grep -q '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" && grep -A1 '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" | grep -q '<string>7</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_WAIT</key>' "$plist_env" | grep -q '<string>9</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_BUDGET</key>' "$plist_env" | grep -q '<string>300</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_ROUNDS</key>' "$plist_env" | grep -q '<string>4</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_BACKOFF</key>' "$plist_env" | grep -q '<string>11</string>' && echo yes || echo no)"
 iharness_env=(HOMEFIELD_SCALE_INTERVAL=90 HOMEFIELD_SCALE_WAIT=600 HOMEFIELD_SCALE_IDLE=1800 HOMEFIELD_SCALE_MAX=6 HOMEFIELD_SCALE_TICK_BUDGET=3600)
 iharness cmd_install --url https://github.com/acme --org --auto-route
 record "...the scaler's tuning reaches the agent the same way" "yes/yes/yes/yes/yes" \

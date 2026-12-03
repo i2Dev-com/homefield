@@ -557,6 +557,12 @@ route_watcher_install() {
   if [ -n "${HOMEFIELD_WATCH_WAKE_WAIT:-}" ]; then
     env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_WAIT</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_WAIT")</string>"$'\n'
   fi
+  if [ -n "${HOMEFIELD_WATCH_WAKE_ROUNDS:-}" ]; then
+    env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_ROUNDS</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_ROUNDS")</string>"$'\n'
+  fi
+  if [ -n "${HOMEFIELD_WATCH_WAKE_BACKOFF:-}" ]; then
+    env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_BACKOFF</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_BACKOFF")</string>"$'\n'
+  fi
   if [ -n "${HOMEFIELD_WATCH_WAKE_BUDGET:-}" ]; then
     env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_BUDGET</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_BUDGET")</string>"$'\n'
   fi
