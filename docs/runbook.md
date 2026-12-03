@@ -902,16 +902,27 @@ Creating a spare passes the guards the situation demands: the fleet-size cap
 "Scaling on one Mac" — the sizes of every VM on the Mac, stopped ones
 included, plus the new one, must leave 2 host cores and 8 GiB unallocated,
 or the create is refused. The spare is named after the fleet's first VM
-(`<instance>-scale`, `-scale2`, …), is persistent rather than `--ephemeral`
-(it is started and stopped on demand, so its registration has to survive a
-stop), and is installed like the runner that serves the queued label: same
-url, label and group, same CPU and RAM as the primary, the primary's saved
-extra apt packages (`--packages`), and `--auto-route` when the primary has
-the fallback on. A primary that carries provisioning hooks
-(`/etc/homefield/provision.d`, user hooks and preset hooks alike) is not
-auto-created at all — install has no flag that stages another VM's hooks,
-and a spare without them would take jobs whose tools it does not have — so
-the tick names the runbook's manual path ("More runners") instead. The
+(`<instance>-scale`, `-scale2`, …) — a name the scope's runner list already
+carries, in any letter case, is skipped, because GitHub compares runner
+names ignoring case and a stale registration under the spare's name would
+die the install after the VM is built — is persistent rather than
+`--ephemeral` (it is started and stopped on demand, so its registration has
+to survive a stop), and is installed like the runner that serves the queued
+label: same url, label and group, same CPU and RAM as the primary, the
+primary's saved extra apt packages (`--packages`), and `--auto-route` when
+the primary has the fallback on. install has no flag that stages another
+VM's hooks, so the spare carries the primary's hooks through the presets
+`install` recorded for it: when the primary's `provision.d` holds exactly
+the hooks those presets ship — the same names and the same contents,
+checked by checksum — the create passes them again (`--preset`) and
+the spare runs the same hooks. A hook the recorded presets do not explain —
+a user hook ([Adding tools](#adding-tools)), a hook edited in place, a
+preset that changed since the install, or a VM whose state carries no
+preset record — is a hook the scaler
+cannot give the spare (a spare without it — or with the shipped version of
+a hook the primary has customized — would take jobs whose tools it does
+not have), so the create is refused and the tick names the runbook's
+manual path ("More runners") instead. The
 spare's record matches on url and group too, so a stopped spare from
 another registration on the same host is not booted for this demand.
 Everything it did is recorded in the route-watcher subdirectory of the

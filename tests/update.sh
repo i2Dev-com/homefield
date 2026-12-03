@@ -438,12 +438,19 @@ printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/to
 STUB_TARBALL="$TAR_OK"
 STUB_JOB_RC=1
 mkdir -p "$CASE_DIR/state/route-watcher/scale.lock"
-printf '%s\n' "$$" >"$CASE_DIR/state/route-watcher/scale.lock/pid"
+# The lock owner is a process whose command line is the tick's — the
+# acquire checks the command line, not just the pid, so this suite's own
+# shell would be read as a recycled pid and the lock stolen.
+bash -c "exec -a '$REPO_ROOT/bin/homefield fleet watch --max-ticks 1' sleep 30" &
+LOCKPID=$!
+printf '%s\n' "$LOCKPID" >"$CASE_DIR/state/route-watcher/scale.lock/pid"
 out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=31000 run_update --auto)"; rc=$?
 ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
 record "scale lock held: auto skips with exit 0 and leaves the tool untouched" "0/yes/yes" "$rc/$(has "$out" "auto-update: skipping; a fleet watch tick holds the scale lock")/$(has "$ref_after" "ref=v0.5.3")"
 out="$(run_update)"; rc=$?
 record "scale lock held: a manual update refuses with a nonzero exit" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" "a fleet watch tick holds the scale lock")"
+kill "$LOCKPID" 2>/dev/null || :
+wait "$LOCKPID" 2>/dev/null || :
 
 # 25. Loaded daemon LaunchAgents are reloaded after the swap (#330), under the
 # watcher's startup-wake hold

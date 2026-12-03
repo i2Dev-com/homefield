@@ -368,7 +368,10 @@ mem_to_gib() {
 # and the inputs of the headroom budget. 1 when the config cannot be read or
 # does not carry both at the top level (Lima writes the effective values
 # there, including the ones install passed as --cpus/--memory): an
-# unprovable size is a refused create, not a guessed one.
+# unprovable size is a refused create, not a guessed one. The stored config
+# keeps the user yaml's quoting and trailing comments ("8GiB" # the build
+# VM), so those are stripped before the value is judged: a quoted size is
+# the same size, not an unreadable one.
 vm_size() {
   local f="${LIMA_HOME:-$HOME/.lima}/$1/lima.yaml" line cpus="" mem=""
   [ -f "$f" ] || return 1
@@ -378,8 +381,16 @@ vm_size() {
       memory:*) mem="${line#memory:}" ;;
     esac
   done <"$f"
+  cpus="${cpus%%#*}"
+  mem="${mem%%#*}"
   cpus="${cpus//[[:space:]]/}"
   mem="${mem//[[:space:]]/}"
+  case "$cpus" in
+    \"*\" | \'*\') cpus="${cpus#?}"; cpus="${cpus%?}" ;;
+  esac
+  case "$mem" in
+    \"*\" | \'*\') mem="${mem#?}"; mem="${mem%?}" ;;
+  esac
   [ -n "$cpus" ] && [ -n "$mem" ] || return 1
   case "$cpus" in
     '' | *[!0-9]*) return 1 ;;
@@ -905,7 +916,7 @@ scale_demand() {
 # queued jobs, and everything the secondary's registration needs from it.
 PRIMARY_NAME="" PRIMARY_URL="" PRIMARY_GROUP=""
 PRIMARY_AUTO_ROUTE="" PRIMARY_CPUS="" PRIMARY_MEM="" PRIMARY_MEM_GIB="" PRIMARY_ROWS=""
-PRIMARY_PKGS="" PRIMARY_HOOKS=""
+PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
 
 # scale_find_primary <label> <host> <repo>: 0 found, 1 no Running VM serves
 # the demand (the label's runner is on another Mac, or its VM is stopped:
@@ -916,7 +927,7 @@ scale_find_primary() {
   local label="$1" host="$2" repo="$3" list name st rows labels rname rlabels
   PRIMARY_NAME="" PRIMARY_URL="" PRIMARY_GROUP=""
   PRIMARY_AUTO_ROUTE="" PRIMARY_CPUS="" PRIMARY_MEM="" PRIMARY_MEM_GIB="" PRIMARY_ROWS=""
-  PRIMARY_PKGS="" PRIMARY_HOOKS=""
+  PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
   list="$(vm_instances)" || return 2
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -973,15 +984,70 @@ scale_find_primary() {
     PRIMARY_MEM_GIB="$(mem_to_gib "$PRIMARY_MEM")" || return 2
     # What the secondary has to carry for the primary's workflows to keep
     # passing on it: the saved extra apt packages (preset packages included),
-    # readable from the guest, and — a refusal, not a copy — the provisioning
-    # hooks in the guest's provision.d (user hooks and preset hooks alike):
-    # install has no flag that stages another VM's hooks, and a spare without
-    # them takes jobs whose tools it does not have (runbook, "Adding tools").
+    # readable from the guest, the provisioning hooks in the guest's
+    # provision.d (user hooks and preset hooks alike), and the preset names
+    # install recorded for this VM — the hooks a spare can be given again
+    # through --preset. A hook that is not a recorded preset's (a user hook
+    # from the runbook's "Adding tools", or one the preset no longer ships)
+    # still refuses the create: install has no flag that stages another
+    # VM's hooks, and a spare without them takes jobs whose tools it does
+    # not have (runbook, "Adding tools").
     PRIMARY_PKGS="$(runner_extra_packages)" || return 2
     PRIMARY_HOOKS="$(guest sudo sh -c 'ls /etc/homefield/provision.d 2>/dev/null')" || return 2
+    PRIMARY_PRESETS="$(state_get presets)"
+    # The hooks' checksums, for the spare's byte-for-byte comparison
+    # against the shipped ones (a name alone cannot tell a hook the user
+    # edited in place from the shipped one). Only asked when there are
+    # hooks to compare; cksum is the same CRC on the guest and the host.
+    PRIMARY_HOOK_CKSUMS=""
+    if [ -n "$PRIMARY_HOOKS" ]; then
+      PRIMARY_HOOK_CKSUMS="$(guest sudo sh -c 'cksum /etc/homefield/provision.d/*.sh 2>/dev/null')" || return 2
+    fi
     return 0
   done <<<"$list"
   return 1
+}
+
+# preset_hooks_of <name>...: the hook files the named shipped presets
+# stage into a guest's provision.d, one `name<TAB>shipped path` pair per
+# line, following `include` lines the way load_presets does — but read-only, so it cannot die the way
+# load_presets can on preset content the scaler did not write: a preset
+# that does not ship, or an include that names one that does not, returns 1
+# and prints nothing, and the caller refuses the create rather than guess.
+# The seen set is global the way load_presets' is: a preset two recorded
+# presets both include stages its hooks once, not twice.
+PRESET_HOOK_SEEN=" "
+
+_preset_hooks_walk() {
+  local name="$1" dir line f
+  local -a words=()
+  case "$PRESET_HOOK_SEEN" in *" $name "*) return 0 ;; esac
+  dir="$PRESETS/$name"
+  [ -f "$dir/packages" ] || return 1
+  PRESET_HOOK_SEEN="$PRESET_HOOK_SEEN$name "
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    case "$line" in '' | '#'*) continue ;; esac
+    read -ra words <<<"$line"
+    [ "${words[0]}" = include ] || continue
+    [ ${#words[@]} -eq 2 ] || return 1
+    _preset_hooks_walk "${words[1]}" || return 1
+  done <"$dir/packages"
+  for f in "$dir"/*.sh; do
+    [ -e "$f" ] || continue
+    printf '%s\t%s\n' "${f##*/}" "$f"
+  done
+  return 0
+}
+
+preset_hooks_of() {
+  local name
+  PRESET_HOOK_SEEN=" "
+  for name in "$@"; do
+    _preset_hooks_walk "$name" || return 1
+  done
+  return 0
 }
 
 # scale_grow <label> <host> <repo> <wait> <now>: one demand entry's
@@ -1040,10 +1106,92 @@ scale_grow() {
   done
 
   # Creating one is where the issue's guards sit: what the spare must carry,
-# the fleet-size cap, then the headroom budget.
+  # the fleet-size cap, then the headroom budget.
+  local -a preset_argv=()
   if [ -n "$PRIMARY_HOOKS" ]; then
-    log "fleet watch: the primary ${PRIMARY_NAME} carries provisioning hooks the scaler cannot copy; add the spare by hand (runbook, \"More runners\")"
-    return 0
+    # The primary's provision.d carries hooks. The presets install
+    # recorded for the VM can be passed again — a spare staged from them
+    # runs the same hooks — but only when the recorded presets are
+    # exactly what the provision.d holds: a user hook (runbook, "Adding
+    # tools"), a preset that changed since the install, or a record the
+    # VM's state does not carry is a hook the scaler cannot give the
+    # spare, and a spare without the primary's hooks takes jobs whose
+    # tools it does not have.
+    if [ -z "$PRIMARY_PRESETS" ]; then
+      log "fleet watch: the primary ${PRIMARY_NAME} carries provisioning hooks the scaler cannot copy (no preset record); add the spare by hand (runbook, \"More runners\")"
+      return 0
+    fi
+    local pname pok=1
+    # The record is one space-separated line (the state file's shape), so
+    # the names are split the way install joined them — a line-wise read
+    # would see one preset named "hosted buildx-rosetta".
+    for pname in ${PRIMARY_PRESETS}; do
+      [ -f "$PRESETS/$pname/packages" ] || pok=0
+    done
+    local phooks="" pbase pfile pdup="" hout=""
+    local -a pnames=() pfiles=()
+    if [ "$pok" = 1 ]; then
+      hout="$(preset_hooks_of ${PRIMARY_PRESETS})" || pok=0
+    fi
+    if [ "$pok" = 0 ]; then
+      log "fleet watch: the primary ${PRIMARY_NAME} records a preset that no longer ships; add the spare by hand (runbook, \"More runners\")"
+      return 0
+    fi
+    # The presets' hooks, one per line with the shipped file each came
+    # from, and a duplicate (two recorded presets staging the same hook
+    # name, or a preset including another both record) refusing the
+    # create the same way a mismatch does: the spare would install the
+    # hook twice.
+    while IFS=$'\t' read -r pbase pfile; do
+      [ -n "$pbase" ] || continue
+      if printf '%s\n' "$phooks" | grep -Fxq "$pbase"; then
+        pdup="$pbase"
+      else
+        phooks="${phooks:+$phooks
+}$pbase"
+        pnames+=("$pbase")
+        pfiles+=("$pfile")
+      fi
+    done <<<"$hout"
+    local pok2=1
+    while IFS= read -r pbase; do
+      [ -n "$pbase" ] || continue
+      printf '%s\n' "$phooks" | grep -Fxq "$pbase" || pok2=0
+    done <<<"$PRIMARY_HOOKS"
+    while IFS= read -r pbase; do
+      [ -n "$pbase" ] || continue
+      printf '%s\n' "$PRIMARY_HOOKS" | grep -Fxq "$pbase" || pok2=0
+    done <<<"$phooks"
+    if [ "$pok2" = 0 ] || [ -n "$pdup" ]; then
+      log "fleet watch: the primary ${PRIMARY_NAME}'s hooks are not exactly its recorded presets' (a user hook, or a preset that changed since install); add the spare by hand (runbook, \"More runners\")"
+      return 0
+    fi
+    # The spare is staged from the shipped hooks, so the primary's hooks
+    # must be the shipped ones byte for byte: a hook edited in place, or
+    # one a preset update changed without renaming, would give the spare
+    # tools the primary does not have (or the reverse), and jobs would
+    # pass on one runner and fail on the other. cksum is the same CRC on
+    # both sides of the guest boundary.
+    local pok3=1 gline gsum psum i
+    for ((i = 0; i < ${#pnames[@]}; i++)); do
+      psum="$(cksum "${pfiles[i]}" 2>/dev/null)" || psum=""
+      psum="${psum%% *}"
+      gsum=""
+      while IFS= read -r gline; do
+        case "$gline" in
+          *"/${pnames[i]}"*) gsum="${gline%% *}" ;;
+        esac
+      done <<<"$PRIMARY_HOOK_CKSUMS"
+      [ -n "$psum" ] && [ "$gsum" = "$psum" ] || pok3=0
+    done
+    if [ "$pok3" = 0 ]; then
+      log "fleet watch: the primary ${PRIMARY_NAME}'s hooks are not the shipped ones byte for byte (edited in place, or a preset that changed since install); add the spare by hand (runbook, \"More runners\")"
+      return 0
+    fi
+    for pname in ${PRIMARY_PRESETS}; do
+      preset_argv+=(--preset "$pname")
+    done
+    log "fleet watch: the spare will carry the primary's presets: ${PRIMARY_PRESETS}"
   fi
   local cap="${HOMEFIELD_SCALE_MAX:-4}"
   case "$cap" in
@@ -1060,8 +1208,20 @@ scale_grow() {
 
   # The next spare's name: the fleet's first VM's, with -scale and a number,
   # free on this Mac, in the scale record, and in the scope's runner list
-  # (GitHub refuses a taken name only after the VM is built).
-  local base="${FLEET_NAME[0]}-scale" cand taken rn n=2
+  # (GitHub refuses a taken name only after the VM is built). The runner a
+  # VM named $cand registers as is default_name's form for this Mac —
+  # install passes no --name — so the runner list is asked about that name,
+  # not the instance name, and the way check_name_free compares: ignoring
+  # case, or a stale registration that differs only in case slips past
+  # this list and kills the install after the VM is built, the exact
+  # waste the list exists to prevent.
+  local base="${FLEET_NAME[0]}-scale" cand taken rn rcand n=2
+  local macname=""
+  macname="$(scutil --get LocalHostName 2>/dev/null)" || macname=""
+  if [ -z "$macname" ]; then
+    echo "homefield: fleet watch: could not read this Mac's name (scutil --get LocalHostName) to check the runner name; not creating" >&2
+    return 1
+  fi
   cand="$base"
   while :; do
     taken=0
@@ -1071,8 +1231,10 @@ scale_grow() {
     for ((i = 0; i < ${#SCALE_NAME[@]}; i++)); do
       [ "${SCALE_NAME[i]}" = "$cand" ] && taken=1
     done
+    rcand="$(default_name "$cand")"
     while IFS=$'\t' read -r _rid rn _rst _rl; do
-      [ "$rn" = "$cand" ] && taken=1
+      [ -n "$rn" ] || continue
+      [ "$(lower "$rn")" = "$rcand" ] && taken=1
     done <<<"$PRIMARY_ROWS"
     [ "$taken" = 0 ] && break
     cand="${base}${n}"
@@ -1093,6 +1255,9 @@ scale_grow() {
   fi
   if [ -n "$PRIMARY_PKGS" ]; then
     argv+=(--packages "$PRIMARY_PKGS")
+  fi
+  if [ ${#preset_argv[@]} -gt 0 ]; then
+    argv+=("${preset_argv[@]}")
   fi
   argv+=(--cpus "$PRIMARY_CPUS" --memory "$PRIMARY_MEM_GIB")
   if ! scale_exec ${argv[@]+"${argv[@]}"}; then
@@ -1440,11 +1605,19 @@ fleet_watch_status_line() {
 # idle-stop and reuse bookkeeping, and both can provision the same name.
 # mkdir is the atomic test-and-set; a lock left behind by a killed tick
 # (the watcher's sleep-side kill) is reclaimed from its dead pid, the way
-# preflight's image cache lock works. A contender that cannot take the
+# preflight's image cache lock works. A pid that answers kill -0 can still
+# be a recycled one — an unrelated live process that inherited the number —
+# so the command line is asked too: only a live homefield command counts as
+# the owner (the lock is the tick's, update's whole apply, and the
+# uninstall/reset prune's), the same shape of check the webhook receiver
+# applies to its tick pid file. Without it a recycled pid stands the scaler
+# down for as long as the unrelated process lives, and a narrower match
+# would let a tick steal the lock from a live update or prune — the
+# interleaving the lock exists to prevent. A contender that cannot take the
 # lock stands down: the demand is still queued, and the next interval's
 # tick answers it.
 scale_tick_lock_acquire() {
-  local lock_dir pid attempts=0 dead=0
+  local lock_dir pid attempts=0 dead=0 cmd
   lock_dir="$(route_watcher_dir)/scale.lock"
   mkdir -p "$(route_watcher_dir)" 2>/dev/null || return 1
   until mkdir "$lock_dir" 2>/dev/null; do
@@ -1453,23 +1626,39 @@ scale_tick_lock_acquire() {
       IFS= read -r pid <"$lock_dir/pid" || pid=""
     fi
     if [ -n "$pid" ]; then
-      if ! kill -0 "$pid" 2>/dev/null; then
-        # The owner is gone: steal the lock with a rename, not a delete.
-        # The rename is atomic, so a second contender that read the same
-        # dead pid cannot delete the replacement lock the first one has
-        # already taken — its rename fails and it re-tries the mkdir. A
-        # rename that keeps failing is not a lock we can take: stand down.
-        if mv "$lock_dir" "$lock_dir.stolen.$$" 2>/dev/null; then
-          rm -rf "$lock_dir.stolen.$$" 2>/dev/null
-        else
-          dead=$((dead + 1))
-          [ "$dead" -lt 50 ] || return 1
-        fi
-        continue
+      cmd=""
+      if kill -0 "$pid" 2>/dev/null; then
+        cmd="$(ps -p "$pid" -o command= 2>/dev/null)" || cmd=""
       fi
-      # A live owner: stand down rather than wait out its tick — the
-      # demand is still queued, and the next interval's tick answers it.
-      return 1
+      case "$cmd" in
+        *"bin/homefield "*)
+          # A live owner: stand down rather than wait out its tick — the
+          # demand is still queued, and the next interval's tick answers
+          # it. The lock is not the tick's alone: update holds it for its
+          # whole apply and the uninstall/reset prune holds it while it
+          # rewrites the records, so the owner is any live homefield
+          # command, not only a fleet watch. A recycled pid — an
+          # unrelated process that inherited the number — is not one, and
+          # only a stood-down interval is lost to a lookalike.
+          return 1
+          ;;
+        *)
+          # The owner is gone — or the pid is recycled onto a process
+          # that is not a tick, which kill -0 alone cannot tell. Steal
+          # the lock with a rename, not a delete: the rename is atomic,
+          # so a second contender that read the same dead pid cannot
+          # delete the replacement lock the first one has already taken
+          # — its rename fails and it re-tries the mkdir. A rename that
+          # keeps failing is not a lock we can take: stand down.
+          if mv "$lock_dir" "$lock_dir.stolen.$$" 2>/dev/null; then
+            rm -rf "$lock_dir.stolen.$$" 2>/dev/null
+          else
+            dead=$((dead + 1))
+            [ "$dead" -lt 50 ] || return 1
+          fi
+          continue
+          ;;
+      esac
     fi
     # No pid yet: the owner may be between mkdir and its pid write. A dir
     # that never grows one is a crashed take-over candidate.
@@ -1610,10 +1799,14 @@ fleet_watch_tick() {
 
   # A VM back up ends its own dark line: the wake side is for a VM the
   # scaler put dark, and a VM running again — by the wake, the user, or
-  # anything else — is not dark, whatever put it there.
+  # anything else — is not dark, whatever put it there. A running VM with
+  # no dark line is the common case, not a failure: the drop's "not
+  # found" answer is tolerated here, not read as one.
   if [ "${#DARK_NAME[@]}" -gt 0 ]; then
     for ((i = 0; i < ${#FLEET_NAME[@]}; i++)); do
-      [ "${FLEET_STATUS[i]}" = Running ] && scale_dark_drop "${FLEET_NAME[i]}"
+      if [ "${FLEET_STATUS[i]}" = Running ]; then
+        scale_dark_drop "${FLEET_NAME[i]}" || :
+      fi
     done
   fi
 
@@ -1787,6 +1980,10 @@ fleet_watch_tick() {
                 if [ "$stopped_ok" = 1 ]; then
                   log "fleet watch: stopped secondary ${SCALE_NAME[i]} (idle ${idle}s); it stays recorded as the spare"
                   SCALE_ACTION="stopped ${SCALE_NAME[i]}"
+                  # The tick's own picture follows the stop: the state pass
+                  # counted this VM as running, and the wake side's guard
+                  # reads that count.
+                  FLEET_STATUS[idx]="Stopped"
                 else
                   echo "homefield: fleet watch: could not stop secondary ${SCALE_NAME[i]} (log above); it stays up" >&2
                   rc=1
@@ -1911,12 +2108,29 @@ fleet_watch_tick() {
       if [ "$stopped_ok" = 1 ]; then
         log "fleet watch: stopped ${FLEET_NAME[i]} (idle ${idle}s) — scaled to zero"
         SCALE_ACTION="stopped ${FLEET_NAME[i]} (scaled to zero)"
+        # The tick's own picture follows the stop: the state pass counted
+        # this VM as running, and the wake side's guard reads that count.
+        FLEET_STATUS[i]="Stopped"
       else
         echo "homefield: fleet watch: could not stop ${FLEET_NAME[i]} (log above); it stays up" >&2
         rc=1
       fi
     done
   fi
+
+  # What the stops left running: the wake side's guard reads it, and a
+  # fleet the tick itself just darkened must not wake its own stops in
+  # the same tick — the stop proved each VM idle (no job for the whole
+  # cooldown), so the wake's demand lookups would answer nothing and
+  # only burn GitHub's API. The next tick reads the fleet dark and wakes
+  # on real demand (#305).
+  local running_left=0
+  for ((i = 0; i < ${#FLEET_NAME[@]}; i++)); do
+    if [ "${FLEET_STATUS[i]}" = Running ]; then
+      running_left=1
+      break
+    fi
+  done
 
   # The dark record, written: the stop passes wrote their lines before
   # their stops (the record is the proof of scaler-owned shutdown, and a
@@ -1991,10 +2205,12 @@ fleet_watch_tick() {
   # already, and the wake would start a second VM for it. Also skipped
   # when a VM's status itself could not be read: one may already be
   # running and serving the demand, the same guard the fully-dark branch
-  # applies above. Nothing to wake (no dark line) is the common fleet:
-  # the call, and its log, are for the scale-to-zero opt-in only.
-  if [ "$saw_running" -gt 0 ] && [ "$unaskable" = 0 ] && [ "$grow_started" = 0 ] \
-    && [ "${#DARK_NAME[@]}" -gt 0 ]; then
+  # applies above. And skipped when the tick's own stops left nothing
+  # running: waking the VMs it just stopped for idleness answers nothing
+  # (see running_left). Nothing to wake (no dark line) is the common
+  # fleet: the call, and its log, are for the scale-to-zero opt-in only.
+  if [ "$saw_running" -gt 0 ] && [ "$running_left" = 1 ] && [ "$unaskable" = 0 ] \
+    && [ "$grow_started" = 0 ] && [ "${#DARK_NAME[@]}" -gt 0 ]; then
     if [ "$saw_unknown" = 1 ]; then
       echo "homefield: fleet watch: could not ask Lima about every VM; not waking a dark fleet (fail safe)" >&2
       rc=1
@@ -2035,6 +2251,13 @@ cmd_fleet_watch() {
   [ "${EXPLICIT_INSTANCE:-0}" = 0 ] ||
     die "fleet watch: --instance does not apply: the scaler covers every HomeField VM on this Mac"
   check_host
+  # The tick's lock must not outlive this process: a die (or a signal)
+  # between a take and the release would leave the dir behind, and a pid
+  # there that later gets recycled would stand every tick after it down
+  # for as long as the unrelated process lives. The release is
+  # pid-guarded, so the trap is a no-op whenever this process does not
+  # hold the lock.
+  trap 'scale_tick_lock_release' EXIT
   while :; do
     if scale_tick_lock_acquire; then
       fleet_watch_tick || rc=1

@@ -470,13 +470,17 @@ prepare_registration() {
 # default is this Mac's local hostname plus the instance instead: unique per
 # Mac on a network, and it says which machine a runner is on.
 #
-# default_name: prints <local hostname>-<instance>, lower case, with anything
-# but letters, digits, '.', '_' and '-' replaced by '-'.
+# default_name [instance]: prints <local hostname>-<instance>, lower case,
+# with anything but letters, digits, '.', '_' and '-' replaced by '-'.
+# Without an argument the INSTANCE being installed is used; the scaler
+# asks about a VM it has not created yet (the runner name a candidate
+# spare would register under, so its free-name check asks GitHub's list
+# about the name that will actually be registered).
 default_name() {
-  local host
+  local host inst="${1:-$INSTANCE}"
   host="$(scutil --get LocalHostName 2>/dev/null)" || host=""
   [ -n "$host" ] || die "install: could not read this Mac's name (scutil --get LocalHostName); pass --name"
-  lower "${host}-${INSTANCE}" | tr -c 'a-z0-9._\n-' '-'
+  lower "${host}-${inst}" | tr -c 'a-z0-9._\n-' '-'
 }
 
 # check_name_free <url> <name> <replace>: refuses a name that is already
