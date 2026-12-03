@@ -352,6 +352,7 @@ ever_registered=1
 job_cleanup=0
 reset_vm=0
 reset_error=
+presets=
 auto_route=0" "$(cat "$state/homefield.state" 2>/dev/null)"
 
 srun STUB_LOOPBACK_STATE=not-verified GH_GROUPS="$work/groups-none" GH_REPOS='' -- cmd_setup --url $org

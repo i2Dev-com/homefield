@@ -32,7 +32,7 @@ printf '# Lima VM.\n' >"$work/home/.lima/homefield/lima.yaml"
 # follows), so bash — and everything the route code and the records call —
 # is on the stubs' PATH from the start. python3 is the route watcher's
 # power-event helper (its --auto-route check refuses without it).
-for t in awk bash cat dirname grep mktemp mkdir mv rm sed sleep tr python3; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+for t in awk bash cat dirname grep mktemp mkdir mv rm sed sleep tr python3 ps; do ln -s "$(command -v "$t")" "$stubs/$t"; done
 
 # CLOCK_EPOCH: the suite's clock. The scaler and the route watcher read the
 # time through `date`, and so do the fixtures that must be fresh or overdue
@@ -1965,13 +1965,20 @@ reset_scale
 printf 'second|homefield-ci|github.com|https://github.com/acme|Default|%s\n' "$(( CLOCK_EPOCH - 1000 ))" >"$state/route-watcher/scale"
 lima_for second 6 5GiB
 mkdir -p "$state/route-watcher/scale.lock"
-printf '%s\n' "$$" >"$state/route-watcher/scale.lock/pid"
+# The lock owner is a process whose command line is the tick's — the
+# acquire checks the command line, not just the pid, so a plain sleep or
+# this suite's own shell would be read as a recycled pid and stolen.
+bash -c 'exec -a "homefield fleet watch --max-ticks 1" sleep 30' &
+LOCKPID=$!
+printf '%s\n' "$LOCKPID" >"$state/route-watcher/scale.lock/pid"
 hf LIMA_ROWS=$'homefield Running\nsecond Running\n' LIMA_HOME="$work/home/.lima" \
   SETTINGS_DIR="$work/settings" JOBS_DIR="$work/jobs" \
   -- fleet watch --max-ticks 1
 record "a live scaler lock: the contender stands down, the record untouched" \
   "0/yes/no/$(( CLOCK_EPOCH - 1000 ))" \
   "$rc/$(has "$out" 'standing down')/$(grep -qE '^limactl (list|stop|start)' "$calls" && echo yes || echo no)/$(awk -F'|' '$1 == "second" {print $6}' "$state/route-watcher/scale" 2>/dev/null)"
+kill "$LOCKPID" 2>/dev/null || :
+wait "$LOCKPID" 2>/dev/null || :
 printf '%s\n' 99999999 >"$state/route-watcher/scale.lock/pid"
 rm -f "$work/jobs/homefield" "$work/jobs/second"
 hf LIMA_ROWS=$'homefield Running\nsecond Running\n' LIMA_HOME="$work/home/.lima" \

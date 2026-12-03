@@ -9,6 +9,57 @@ fail, such as a new guard in the routing expression, bumps the minor version
 (0.1 to 0.2). Compatible changes bump the patch. Merged changes wait on
 `main`, under *Unreleased*, until a release is cut.
 
+## Unreleased
+
+Fixes the demand scaler's spare creation and tick bookkeeping (#332). Every
+change is compatible: the scaler creates spares it previously refused for
+good primaries (hooks the recorded presets explain), skips runner names it
+previously died on, and stops making API calls it cannot act on — no guard,
+default or refusal changes for workflows that pass today.
+
+- Fixed: the demand scaler creates a spare that carries the primary's
+  provisioning hooks (#332). A primary whose `provision.d` holds exactly the
+  hooks its recorded presets ship gets its presets passed to the spare's
+  `install` (`--preset`), so the spare runs the same hooks; install records
+  the preset names it staged (`presets=` in the instance's state file, set
+  by `install` and `upgrade`, cleared when no preset is given), and the
+  scaler reads that record and re-passes the presets only when the guest's
+  hooks are exactly what those presets currently ship — both directions, so
+  a user hook, a preset that changed since the install, or a hook two
+  recorded presets both stage refuses the create the way an unexplained
+  hook always has, naming the runbook's manual path ("More runners"). A
+  preset that no longer ships refuses too. The reset-base path of
+  `upgrade` still does not re-record the presets (the hooks it stages come
+  from the reset base, not the presets), so a VM upgraded that way is
+  spared only by hand until its next recorded `upgrade`.
+
+- Fixed: the scaler's spare-name check compares the name the spare will
+  register as (`<LocalHostName>-<instance>`) against GitHub's runner list
+  the way GitHub does — ignoring case (#332). A stale registration that
+  differs only in letter case previously passed the check and died the
+  install after the VM was built; the name is now skipped, and an
+  unreadable Mac name (`scutil --get LocalHostName`) refuses the create
+  before any VM work.
+
+- Fixed: the scaler's stored `lima.yaml` sizes read through Lima's quoting
+  and trailing comments (`memory: "8GiB" # the build VM`) instead of
+  refusing the tick (#332).
+
+- Fixed: the scaler's lock no longer treats a recycled pid as a live tick
+  (#332). The lock owner is now proven by its command line (a `fleet watch`
+  process), the way the webhook receiver already proves its own: a pid left
+  behind by a killed tick and reused by an unrelated process no longer
+  blocks scaling and record writes for that process's lifetime, and the
+  tick releases its lock on exit.
+
+- Fixed: the tick's own scale-to-zero stops are not woken in the same tick
+  (#332). The stop proved each VM idle (no job for the whole cooldown), so
+  the wake's demand lookups could only answer nothing and burn GitHub's
+  API; the tick now follows its stops' state and skips the wake side when
+  the fleet it just darkened has nothing running left. The reconcile's
+  dark-line drop for a VM seen Running no longer reads as a failure when
+  the VM simply is not dark — the common case.
+
 ## v0.6.1 (2026-12-01)
 
 Bumps the patch from v0.6.0, and it is compatible: every change is a fix,

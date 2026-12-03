@@ -68,7 +68,26 @@ case "${1-}" in
   *) /usr/bin/uname "$@" ;;
 esac
 EOF
-chmod +x "$TMP/bin/limactl" "$TMP/bin/gh" "$TMP/bin/uname"
+# default_name (the spare's runner-name check) and scale_headroom (the
+# create budget) read this Mac's name and resources; the stubs answer a
+# fixed Mac with room for one more small VM.
+cat > "$TMP/bin/scutil" <<'EOF'
+#!/usr/bin/env bash
+[ "${SCUTIL_FAIL:-}" = 1 ] && exit 1
+echo "${SCUTIL_NAME:-Test-Mac}"
+EOF
+cat > "$TMP/bin/sysctl" <<'EOF'
+#!/usr/bin/env bash
+case "${1-}" in
+  -n) case "$2" in
+        hw.ncpu) echo "${SYSCTL_CORES:-16}" ;;
+        hw.memsize) echo "${SYSCTL_MEM:-34359738368}" ;;
+        *) exit 1 ;;
+      esac ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$TMP/bin/limactl" "$TMP/bin/gh" "$TMP/bin/uname" "$TMP/bin/scutil" "$TMP/bin/sysctl"
 
 # Source bin/homefield in a subshell-safe way.
 # shellcheck disable=SC2034
@@ -284,6 +303,9 @@ load_runner_settings() {
 }
 runners_on_github() {
   if [ -n "${GH_ROWS_FAIL:-}" ]; then return 1; fi
+  # GH_ROWS overrides the scope's runner list (escape sequences read the
+  # way gh's --jq prints them: id, name, status, labels per line).
+  if [ -n "${GH_ROWS:-}" ]; then printf '%b\n' "$GH_ROWS"; return 0; fi
   printf '1\tmac-1\tonline\tself-hosted,linux,arm64,homefield-ci\n';
 }
 # runner_serves_repo stub: SERVES_RC answers for every runner; SERVES_ID
@@ -335,7 +357,20 @@ state_get() {
     echo "1"
   elif [ "$1" = "auto_route" ] && [ "${AUTO_ROUTE:-}" = "1" ]; then
     echo "1"
+  elif [ "$1" = "presets" ] && [ -n "${STATE_PRESETS:-}" ]; then
+    printf '%s\n' "$STATE_PRESETS"
   fi
+}
+
+# The grow path reads the primary's hooks and saved packages through the
+# guest: the test answers from GUEST_LS (the provision.d listing,
+# newline-separated) and GUEST_PKGS_LIST (the saved extra packages).
+guest() {
+  case "$*" in
+    *provision.d*) printf '%s\n' "${GUEST_LS:-}" ;;
+    *extra-packages*) printf '%s' "${GUEST_PKGS_LIST:-}" ;;
+    *) return 0 ;;
+  esac
 }
 
 RECORDS="$HOMEFIELD_STATE_DIR/route-watcher"
@@ -947,17 +982,36 @@ record "prune: a VM with no lines is a no-op" "0" "$(scale_records_prune homefie
 # The prune writes the records whole, the way the tick does: it takes the
 # scaler's lock, and a tick holding it makes the prune stand down rather
 # than write its older snapshot over a line the tick just recorded (a dark
-# line lost is a VM never woken).
+# line lost is a VM never woken). The lock owner is a process whose command
+# line is the tick's — the acquire checks the command line, not just the
+# pid, so a plain sleep would be read as a recycled pid and stolen.
 printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >"$RECORDS/scale-dark"
 mkdir -p "$RECORDS/scale.lock"
-printf '%s\n' "$$" >"$RECORDS/scale.lock/pid"
+bash -c 'exec -a "homefield fleet watch --max-ticks 1" sleep 30' &
+LOCKPID=$!
+printf '%s\n' "$LOCKPID" >"$RECORDS/scale.lock/pid"
 prune_rc=0
 HOMEFIELD_SCALE_PRUNE_WAIT=2 scale_records_prune homefield-1 >/dev/null 2>&1 || prune_rc=$?
 record "prune: a live tick's lock makes it stand down, records untouched" "2/yes/yes" \
   "$prune_rc/$([ -s "$RECORDS/scale-dark" ] && echo yes || echo no)/$([ -d "$RECORDS/scale.lock" ] && echo yes || echo no)"
+kill "$LOCKPID" 2>/dev/null || :
+wait "$LOCKPID" 2>/dev/null || :
 rm -rf "$RECORDS/scale.lock"
+# A live pid that is not a tick — the number was recycled onto an unrelated
+# process after a killed tick left the lock behind — must not stand the
+# scaler down for as long as that process lives: the lock is stolen.
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|7\n' >"$RECORDS/scale-dark"
+mkdir -p "$RECORDS/scale.lock"
+sleep 30 &
+LOCKPID=$!
+printf '%s\n' "$LOCKPID" >"$RECORDS/scale.lock/pid"
 prune_rc=0
 scale_records_prune homefield-1 >/dev/null 2>&1 || prune_rc=$?
+record "prune: a recycled pid's lock is stolen, the prune lands" "0/no/no" \
+  "$prune_rc/$([ -s "$RECORDS/scale-dark" ] && echo yes || echo no)/$([ -d "$RECORDS/scale.lock" ] && echo yes || echo no)"
+kill "$LOCKPID" 2>/dev/null || :
+wait "$LOCKPID" 2>/dev/null || :
+rm -rf "$RECORDS/scale.lock"
 record "prune: with the lock free it prunes and releases the lock" "0/no/no" \
   "$prune_rc/$([ -s "$RECORDS/scale-dark" ] && echo yes || echo no)/$([ -d "$RECORDS/scale.lock" ] && echo yes || echo no)"
 rm -f "$RECORDS/scale" "$RECORDS/scale-primaries" "$RECORDS/scale-dark"
@@ -975,5 +1029,148 @@ printf 'auto_route=1\n' >"$HOMEFIELD_STATE_DIR/homefield-1.state"
 record "needed: an auto_route state file holds the agent" "0" "$(route_watcher_needed >/dev/null; echo $?)"
 record "needed: the excluded instance's state file does not count" "1" "$(route_watcher_needed homefield-1 >/dev/null; echo $?)"
 rm -f "$HOMEFIELD_STATE_DIR/homefield-1.state"
+
+# ── vm_size: the stored lima.yaml's quoting and trailing comments ──
+# Lima keeps the user yaml's quotes and comments in the config it stores,
+# so a quoted size with a note must read as the size, not refuse the tick.
+mkdir -p "$HOME/.lima/quoted-vm"
+printf 'cpus: 4\nmemory: "8GiB" # the build VM\n' >"$HOME/.lima/quoted-vm/lima.yaml"
+record "vm_size: a quoted memory with a trailing comment reads as the size" "4/8GiB" \
+  "$(vm_size quoted-vm | tr ' ' '/')"
+printf "cpus: '2'\nmemory: '4GiB'\n" >"$HOME/.lima/quoted-vm/lima.yaml"
+record "vm_size: single-quoted values read as the size" "2/4GiB" \
+  "$(vm_size quoted-vm | tr ' ' '/')"
+printf 'cpus: 6\nmemory: 5GiB\n' >"$HOME/.lima/quoted-vm/lima.yaml"
+record "vm_size: plain values read unchanged" "6/5GiB" \
+  "$(vm_size quoted-vm | tr ' ' '/')"
+printf 'cpus: many\nmemory: 5GiB\n' >"$HOME/.lima/quoted-vm/lima.yaml"
+record "vm_size: a non-numeric cpus still refuses" "1" \
+  "$(vm_size quoted-vm >/dev/null 2>&1; echo $?)"
+rm -rf "$HOME/.lima/quoted-vm"
+
+# ── the tick's own stops are not woken in the same tick ──
+# The stop proved the VM idle (no job for the whole cooldown), so the
+# wake's demand lookups would answer nothing and only burn GitHub's API;
+# the next tick reads the fleet dark and wakes on real demand (#305).
+# The hosted-activity section above re-sourced cmd-fleet.sh for its real
+# filter, which brought the real scale_exec, queued_wait_since and
+# hosted_activity_since back: the subprocess would run the real tool
+# against the stub limactl and stop nothing, and the demand lookups would
+# ask the gh stub for pages it does not answer.
+scale_exec() {
+  printf '%s\n' "scale:$*" >>"$calls"
+  case "$1 $2" in
+    "stop --instance")
+      ZERO_STOPPED="$ZERO_STOPPED ${3:-}"
+      return "${SCALE_STOP_RC:-0}"
+      ;;
+  esac
+  return 0
+}
+queued_wait_since() { [ -n "$QUEUED_SINCE" ] && printf '%s\n' "$QUEUED_SINCE"; return 0; }
+hosted_activity_since() { [ -n "$HOSTED_SINCE" ] && printf '%s\n' "$HOSTED_SINCE"; return 0; }
+HOMEFIELD_SCALE_ZERO=1
+VM1_STATUS="Running"
+printf '%s|https://github.com/org/repo|homefield-ci||%s|1\n' \
+  "homefield-1" "$(( $(date +%s) - 1000 ))" >"$RECORDS/scale-primaries"
+printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/autoflip"
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$HOMEFIELD_STATE_DIR/routing"
+HOSTED_SINCE="$(( $(date +%s) - 5 ))"
+QUEUED_SINCE=""
+: >"$calls"
+rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
+record "scale-to-zero: the tick's own stop happens" "1/yes" \
+  "$(called '^scale:stop --instance homefield-1$')/$(grep -q '^homefield-1|' "$RECORDS/scale-dark" && echo yes || echo no)"
+record "...and is not woken in the same tick" "0/0" \
+  "$(called '^hosted-activity:')/$(called '^scale:start')"
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$HOMEFIELD_STATE_DIR/autoflip"
+
+# ── the spare's name check: GitHub's runner list, the runner's name ──
+# A VM named $cand registers as <this Mac>-<cand> (default_name), and
+# GitHub compares runner names ignoring case, so the list is asked about
+# that name, that way — a stale registration that differs only in case
+# must skip the name, or the install dies after the VM is built.
+HOMEFIELD_SCALE_ZERO=""
+ZERO_STOPPED=""
+VM1_STATUS="Running"
+JOB_RC=0
+FLEET_LIST="homefield-1"
+RS_URL_1="https://github.com/org/repo"
+QUEUED_SINCE="$(( $(date +%s) - 1000 ))"
+HOSTED_SINCE=""
+mkdir -p "$HOME/.lima/homefield-1"
+printf 'cpus: 4\nmemory: 8GiB\n' >"$HOME/.lima/homefield-1/lima.yaml"
+printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
+printf '%s|https://github.com/org/repo|homefield-ci||%s|1\n' \
+  "homefield-1" "$(( $(date +%s) - 1000 ))" >"$RECORDS/scale-primaries"
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale"
+: >"$calls"
+rc=0; out="$( { set -x; fleet_watch_tick; } 2>&1 )" || rc=$?
+record "grow: a free name creates the spare under it" "1/0" \
+  "$(called '^scale:install --instance homefield-1-scale ')/$(called 'homefield-1-scale2')"
+record "grow: the spare is installed like the primary" "1/1" \
+  "$(called 'scale:install --instance homefield-1-scale --url https://github.com/org/repo --label homefield-ci')/$(called '--cpus 4 --memory 8')"
+
+GH_ROWS='1\tmac-1\tonline\tself-hosted,linux,arm64,homefield-ci\n2\tTEST-MAC-HOMEFIELD-1-SCALE\toffline\tself-hosted,linux,arm64,homefield-ci'
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; fleet_watch_tick >/dev/null 2>&1 || rc=$?
+record "grow: a stale registration in another case skips the name" "0/1" \
+  "$(called '^scale:install --instance homefield-1-scale ')/$(called 'scale:install --instance homefield-1-scale2 ')"
+
+GH_ROWS='1\tmac-1\tonline\tself-hosted,linux,arm64,homefield-ci\n2\ttest-mac-homefield-1-scale\toffline\tself-hosted,linux,arm64,homefield-ci'
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; fleet_watch_tick >/dev/null 2>&1 || rc=$?
+record "grow: a stale registration in the same case skips the name too" "0/1" \
+  "$(called '^scale:install --instance homefield-1-scale ')/$(called 'scale:install --instance homefield-1-scale2 ')"
+
+# ── the spare carries the primary's recorded presets ──
+# install records the presets a VM's provision.d got; the scaler passes
+# them again when the primary's hooks are exactly what those presets
+# ship, and refuses a hook they do not explain (a user hook, or a preset
+# that changed since install).
+GUEST_LS=$'50-awscli.sh\n60-nodejs.sh'
+STATE_PRESETS="hosted"
+GH_ROWS=""
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; fleet_watch_tick >/dev/null 2>&1 || rc=$?
+record "grow: the spare is created with the primary's presets" "1" \
+  "$(called 'scale:install --instance homefield-1-scale .*--preset hosted')"
+
+GUEST_LS=$'50-awscli.sh\n60-nodejs.sh\n99-my-tool.sh'
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
+record "grow: a user hook the presets do not explain refuses the create" "0/yes" \
+  "$(called '^scale:install')/$(has "$out" 'not exactly its recorded presets')"
+
+GUEST_LS=$'50-awscli.sh\n60-nodejs.sh'
+STATE_PRESETS=""
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
+record "grow: hooks without a preset record refuse the create" "0/yes" \
+  "$(called '^scale:install')/$(has "$out" 'no preset record')"
+
+STATE_PRESETS="ghost"
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
+record "grow: a recorded preset that no longer ships refuses the create" "0/yes" \
+  "$(called '^scale:install')/$(has "$out" 'no longer ships')"
+
+GUEST_LS="50-awscli.sh"
+STATE_PRESETS="browsers"
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries"
+: >"$calls"
+rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?
+record "grow: hooks that are not the recorded preset's refuse the create" "0/yes" \
+  "$(called '^scale:install')/$(has "$out" 'not exactly its recorded presets')"
+
+unset GUEST_LS GUEST_PKGS_LIST STATE_PRESETS GH_ROWS
+rm -f "$RECORDS/scale-dark" "$RECORDS/scale" "$RECORDS/scale-primaries" \
+  "$HOMEFIELD_STATE_DIR/routing" "$HOME/.lima/homefield-1/lima.yaml"
 
 summary

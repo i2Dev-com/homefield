@@ -995,6 +995,12 @@ cmd_install() {
   state_set job_cleanup "$job_cleanup"
   state_set reset_vm "$reset_vm"
   state_set reset_error ""
+  # The presets this VM's provision.d got from install: the demand scaler
+  # passes them again when it creates a spare for this VM's demand, so a
+  # preset-staged spare carries the primary's hooks. A reinstall without
+  # presets clears the record (an empty value), the way the hooks
+  # themselves would be gone.
+  state_set presets "${presets[*]}"
   # The automatic hosted fallback follows the VM's stop/start (host-side
   # only): 1 makes plain `stop` route the routed repositories to hosted and
   # plain `start` route them back.
@@ -1103,6 +1109,11 @@ upgrade_single() {
   local merged=""
   if [ ${#UP_PRESETS[@]} -gt 0 ]; then
     copy_preset_hooks
+    # The copy rewrote the guest's preset hook manifest to exactly these
+    # presets' hooks (a hook an earlier copy staged and this one does not
+    # is pruned), so the scaler's record follows: a spare staged from a
+    # stale record would not run the hooks the VM now runs.
+    state_set presets "${UP_PRESETS[*]}"
     local extra="" saved=""
     [ "$packages_set" = 1 ] && extra="$packages"
     saved="$(runner_extra_packages)"

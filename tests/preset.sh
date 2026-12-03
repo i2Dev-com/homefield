@@ -263,6 +263,8 @@ record "...both hooks copied and installed in provision.d after the stop, once e
   "2/2/1/after/yes/2" \
   "$(grep -c 'limactl copy.*vm/presets/hosted' "$calls" || true)/$(called '^guest sudo install -D')/$(called 'sudo tee /etc/homefield/preset-hooks')/$(
     awk '/stop_runner/{s=NR} /limactl copy/{c=NR} END{print (c && s && c < s) ? "before" : "after"}' "$calls")/$(has "$out" 'upgrading homefield')/$(called '^guest sudo install -D')"
+record "...the scaler's preset record names the presets the copy staged" "hosted" \
+  "$(awk -F= '$1 == "presets" {print $2}' "$work/state/homefield.state" 2>/dev/null)"
 
 srun MODE=upgrade SAVED="libpq-dev shellcheck" -- cmd_upgrade --preset browsers
 record "browsers on the same VM: saved list kept, twelve names appended; no hooks to copy" \
@@ -286,6 +288,8 @@ srun MODE=upgrade SAVED="libpq-dev" -- cmd_upgrade --packages "xvfb"
 record "--packages with no preset name in the saved list: replaces silently, as before" \
   "no/xvfb/0/yes" \
   "$(has "$out" 'warning')/$(envline)/$(called 'limactl copy')/$(has "$out" 'upgrading homefield')"
+record "...a plain upgrade leaves the scaler's preset record alone" "browsers" \
+  "$(awk -F= '$1 == "presets" {print $2}' "$work/state/homefield.state" 2>/dev/null)"
 
 echo
 echo "a running job"
