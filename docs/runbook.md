@@ -783,8 +783,10 @@ restored in the same run. A pass failure adds to the run's exit status
 and never clears the per-VM failure, and the run record stays "failed"
 even when the pass healed the routing: what says whether anything still
 waits is the pending-restore count, which `status` prints for a VM that
-is up (with the fix — `bin/homefield start --instance <name>`, or the
-Mac's next wake for a stopped VM) and `diagnose` raises as a problem. The
+is up (with the fix — `bin/homefield start --instance <name>`; status
+renders its watcher facts for a Running VM only) and `diagnose` raises
+as a problem. A stopped VM's entries are the documented wait for the
+next start, and diagnose stays quiet about them. The
 count matches the `autoflip` entries by host and registration scope only,
 read-only, no GitHub ask. A VM with `auto_route` off is never touched by the
 watcher on either side: its routing stays exactly where the operator left

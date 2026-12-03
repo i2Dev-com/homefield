@@ -85,8 +85,10 @@ today.
   stays "failed" even when the pass healed the routing — what says whether
   anything still waits is the pending-restore count, which `status` prints
   for a VM that is up (with the fix: `bin/homefield start --instance
-  <name>`, or the Mac's next wake for a stopped VM) and `diagnose` raises
-  as a problem. The count matches the `autoflip` entries by host and
+  <name>`; status renders its watcher facts for a Running VM only) and
+  `diagnose` raises as a problem — a stopped VM's entries are the
+  documented wait for the next start, and diagnose stays quiet about
+  them. The count matches the `autoflip` entries by host and
   registration scope only, read-only, no GitHub ask.
 
 ## v0.6.1 (2026-12-01)
