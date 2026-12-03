@@ -279,6 +279,40 @@ printf 'auto_route=0\n' >"$home/.local/state/homefield/homefield.state"
 stat "${healthy[@]}" -- --json
 record "route_watcher: no key when the automatic fallback is off" "False" \
   "$(json_field "$out" '"route_watcher" in d')"
+
+# The pending restores (#342): the count of autoflip entries still waiting,
+# beside the watcher facts and under the same auto_route gate. The healthy
+# fixture's runner is registered at https://github.com/acme.
+printf 'auto_route=1\n' >"$home/.local/state/homefield/homefield.state"
+printf 'homefield-ci acme/api github.com\n' >"$home/.local/state/homefield/autoflip"
+stat "${healthy[@]}" -- --json
+record "pending_restore: one entry waiting in scope" "1" \
+  "$(json_field "$out" 'd["pending_restore"]')"
+
+printf 'homefield-ci acme/api github.com\nhomefield-ci other/api github.com\n' >"$home/.local/state/homefield/autoflip"
+stat "${healthy[@]}" -- --json
+record "pending_restore: only the runner's scope counts" "1" \
+  "$(json_field "$out" 'd["pending_restore"]')"
+
+: >"$home/.local/state/homefield/autoflip"
+stat "${healthy[@]}" -- --json
+record "pending_restore: nothing waiting is 0, not null" "0" \
+  "$(json_field "$out" 'd["pending_restore"]')"
+
+# The runner's settings unreadable: the scope cannot be matched, so the
+# count is unknown — null, and the human form says nothing either.
+stat "${healthy[@]}" SETTING_OUT='' -- --json
+record "pending_restore: the runner's URL unknown is null" "None" \
+  "$(json_field "$out" 'd["pending_restore"]')"
+stat "${healthy[@]}" SETTING_OUT='' --
+record "pending_restore, the human form: the URL unknown says nothing" "no" \
+  "$(has "$out" 'pending restore')"
+
+printf 'auto_route=0\n' >"$home/.local/state/homefield/homefield.state"
+printf 'homefield-ci acme/api github.com\n' >"$home/.local/state/homefield/autoflip"
+stat "${healthy[@]}" -- --json
+record "pending_restore: no key when the automatic fallback is off" "False" \
+  "$(json_field "$out" '"pending_restore" in d')"
 rm -rf "$home/.local/state/homefield" "$home/Library/LaunchAgents"
 
 summary

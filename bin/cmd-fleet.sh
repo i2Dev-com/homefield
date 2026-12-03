@@ -1516,7 +1516,7 @@ scale_wake() {
 # start and fails the tick: the VM is up and taking jobs, and the run says
 # so loudly.
 scale_wake_start() {
-  local name="$1" identity_ok=0 tries=0 waited=0 total online=0
+  local name="$1" identity_ok=0 tries=0
   if ! scale_exec start --instance "$name"; then
     echo "homefield: fleet watch: could not start ${name} (log above); the fleet stays dark" >&2
     return 1
@@ -1538,20 +1538,12 @@ scale_wake_start() {
     echo "homefield: fleet watch: started ${name} but could not read its runner identity; its flipped repositories stay hosted until the next start" >&2
     return 1
   fi
-  total="${HOMEFIELD_WATCH_WAKE_WAIT:-120}"
-  case "$total" in
-    '' | *[!0-9]*) total=120 ;;
-  esac
-  while [ "$waited" -lt "$total" ]; do
-    if runner_on_github "$RS_URL" "$RS_ID" && [ "$RUNNER_GH_STATUS" = online ]; then
-      online=1
-      break
-    fi
-    adopt_nap 5
-    waited=$((waited + 5))
-  done
-  if [ "$online" != 1 ]; then
-    echo "homefield: fleet watch: ${name}'s runner is not online after ${total}s; its flipped repositories stay hosted until the next start" >&2
+  # The online wait is the watcher's wake pattern, shared with the
+  # sleep/wake watcher: bounded rounds with a backoff between them
+  # (wake_wait_online), so one slow boot does not spend the whole wake on a
+  # single wait (#342).
+  if ! wake_wait_online "$RS_URL" "$RS_ID"; then
+    echo "homefield: fleet watch: ${name}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start" >&2
     return 1
   fi
   log "fleet watch: started ${name} from zero; routing its flipped repositories back to local"

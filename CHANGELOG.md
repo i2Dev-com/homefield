@@ -11,11 +11,14 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
-Fixes the demand scaler's spare creation and tick bookkeeping (#332). Every
-change is compatible: the scaler creates spares it previously refused for
-good primaries (hooks the recorded presets explain), skips runner names it
-previously died on, and stops making API calls it cannot act on — no guard,
-default or refusal changes for workflows that pass today.
+Fixes the demand scaler's spare creation and tick bookkeeping (#332), and
+the route watcher's wake, which gave up on a runner that was slow to come
+online and left the flipped repositories hosted until the next start
+(#342). Every change is compatible: the scaler creates spares it previously
+refused for good primaries (hooks the recorded presets explain), skips
+runner names it previously died on, and stops making API calls it cannot
+act on — no guard, default or refusal changes for workflows that pass
+today.
 
 - Fixed: the demand scaler creates a spare that carries the primary's
   provisioning hooks (#332). A primary whose `provision.d` holds exactly
@@ -65,6 +68,28 @@ default or refusal changes for workflows that pass today.
   the fleet it just darkened has nothing running left. The reconcile's
   dark-line drop for a VM seen Running no longer reads as a failure when
   the VM simply is not dark — the common case.
+
+- Fixed: a wake whose online wait runs out no longer leaves the flipped
+  repositories hosted until the next start (#342). The wait is now rounds:
+  `HOMEFIELD_WATCH_WAKE_ROUNDS` (default 2) polls of up to
+  `HOMEFIELD_WATCH_WAKE_WAIT` seconds (default 120) each, with a
+  `HOMEFIELD_WATCH_WAKE_BACKOFF` pause (default 30) between them, shared
+  by the wake paths (`route-watch wake` per VM, and the demand scaler's
+  wake on demand for a dark line) — one slow boot no longer spends the
+  whole wake on a single 120 s wait, and the defaults keep a single-VM
+  wake well inside the run's 600 s budget. After the per-VM wakes, the
+  wake run gives every VM that is up with its runner listed online a
+  second restore pass, so entries a wait gave up on are restored in the
+  same run when the runner came up later; a pass failure adds to the run's
+  exit status and never clears the per-VM failure, and the run record
+  stays "failed" even when the pass healed the routing — what says whether
+  anything still waits is the pending-restore count, which `status` prints
+  for a VM that is up (with the fix: `bin/homefield start --instance
+  <name>`; status renders its watcher facts for a Running VM only) and
+  `diagnose` raises as a problem — a stopped VM's entries are the
+  documented wait for the next start, and diagnose stays quiet about
+  them. The count matches the `autoflip` entries by host and
+  registration scope only, read-only, no GitHub ask.
 
 ## v0.6.1 (2026-12-01)
 

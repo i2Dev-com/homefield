@@ -758,17 +758,37 @@ still there and still serves its repositories.
 The wake side starts every VM the sleep side recorded as running — the
 ones whose own `auto_route` was on and that were Running when the Mac slept,
 whether their flip landed or was skipped for a job — if it is not running,
-waits for each runner to be listed online (up to
-`HOMEFIELD_WATCH_WAKE_WAIT` seconds per VM, default 120), and runs the
-start-side restore. A VM that was not running at sleep — stopped by hand, or
-scaled dark by the demand scaler — is not started: the Mac's wake is not
-demand, and booting such a VM would burn a full idle cooldown with no work
-for it. A stop's own paths bring a VM back — the operator's `start`, or the
+waits for each runner to be listed online, and runs the start-side restore.
+The wait is rounds, not one stretch: `HOMEFIELD_WATCH_WAKE_ROUNDS` rounds
+(default 2) of up to `HOMEFIELD_WATCH_WAKE_WAIT` seconds per VM (default
+120), with a `HOMEFIELD_WATCH_WAKE_BACKOFF` pause between them (default
+30), so one slow boot does not spend the whole wake on a single wait — a
+wake that gave up at 120 s once left the flipped repositories on hosted
+runners for a day (#342). The defaults keep a single-VM wake well inside
+the run's `HOMEFIELD_WATCH_WAKE_BUDGET` (600 s); a Mac with more VMs than
+that can lower the wait or raise the budget. A VM that was not running at
+sleep — stopped by hand, or scaled dark by the demand scaler — is not
+started: the Mac's wake is not demand, and booting such a VM would burn a
+full idle cooldown with no work for it. A stop's own paths bring a VM
+back — the operator's `start`, or the
 tick's wake on demand for a dark line (the scale-to-zero section below) —
 and a stopped VM's pending entries keep waiting for that start. A VM that
 does not come back, and a GitHub that cannot be asked, keep their pending
 entries for the next `start` or the next wake
-and the run says so. A VM with `auto_route` off is never touched by the
+and the run says so. The wake does not give up with the per-VM waits,
+either: after every VM's own wake, the run gives each VM that is up with
+its runner listed online a second restore pass, so entries a wait gave up
+on — a runner that came online after its VM's rounds ran out — are
+restored in the same run. A pass failure adds to the run's exit status
+and never clears the per-VM failure, and the run record stays "failed"
+even when the pass healed the routing: what says whether anything still
+waits is the pending-restore count, which `status` prints for a VM that
+is up (with the fix — `bin/homefield start --instance <name>`; status
+renders its watcher facts for a Running VM only) and `diagnose` raises
+as a problem. A stopped VM's entries are the documented wait for the
+next start, and diagnose stays quiet about them. The
+count matches the `autoflip` entries by host and registration scope only,
+read-only, no GitHub ask. A VM with `auto_route` off is never touched by the
 watcher on either side: its routing stays exactly where the operator left
 it, and its pending entries keep waiting for the explicit `start
 --route-local`.

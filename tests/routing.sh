@@ -813,6 +813,11 @@ case "$1" in
       fi
       if [ -n "${STOP_MIDPASS:-}" ] && [ "$(grep -c '^limactl list' "$CALLS")" -gt 2 ]; then
         echo "homefield Stopped"
+      elif [ -z "${START_FAIL:-}" ] && grep -q '^limactl start --tty=false' "$CALLS" 2>/dev/null; then
+        # A start this run issued and Lima accepted: the VM lists Running
+        # from then on — the wake's restore retry asks again after the
+        # per-VM wake has started it (#342).
+        echo "homefield Running"
       else
         [ -z "${LIMA_STATUS:-}" ] || echo "homefield ${LIMA_STATUS}"
       fi
@@ -884,8 +889,18 @@ case "$*" in
     case "$*" in
       # the fallback/restore's label lookup (runners_on_github)
       *"map(.name)"*) printf '%b' "${GH_RUNNERS_NAMED-${GH_RUNNERS-}}" ;;
-      # the online check's [id, status, busy] rows
-      *) printf '%b' "${GH_RUNNERS-}" ;;
+      # the online check's [id, status, busy] rows. GH_RUNNERS_OFFLINE_FIRST:
+      # the runner comes online only after the first N online checks — a slow
+      # boot the wake's rounds wait out (#342). The current call is already
+      # recorded, so call N is the Nth line matching this endpoint.
+      *)
+        if [ -n "${GH_RUNNERS_OFFLINE_FIRST:-}" ] &&
+          [ "$(grep -c 'actions/runners?per_page=' "$CALLS")" -le "${GH_RUNNERS_OFFLINE_FIRST}" ]; then
+          printf '42\toffline\tfalse\n'
+        else
+          printf '%b' "${GH_RUNNERS-}"
+        fi
+        ;;
     esac ;;
   "variable get"*)
     repo=""
@@ -1351,6 +1366,43 @@ record "route-watch wake, auto_route=0: nothing is started or restored" "0/0/0/y
   "$rc/$(grep -c '^limactl start' "$calls" || true)/$(grep -c 'variable set' "$calls" || true)/$(grep -q acme/api "$state/autoflip" && echo yes || echo no)"
 printf 'auto_route=1\n' >"$state/homefield.state"
 
+# The wake's online wait retries (#342): one slow boot must not spend the
+# whole wake on a single wait. GH_RUNNERS_OFFLINE_FIRST makes GitHub answer
+# offline for the first N runner-list calls — the runner that comes up in
+# the wake's second round.
+printf 'homefield-ci acme/api\n' >"$state/autoflip"
+printf 'homefield\n' >"$state/route-watcher/sleep-running"
+hf LIMA_STATUS=Stopped REG=0 SETTING_OUT="$settings" SVC_NAME='actions.runner.acme.test.service' \
+  GH_RUNNERS='42\tonline\tfalse\n' GH_RUNNERS_NAMED="$runner_rows" GH_RUNNERS_OFFLINE_FIRST=1 \
+  HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 HOMEFIELD_WATCH_WAKE_BACKOFF=0 -- route-watch wake
+record "route-watch wake, a slow runner: the second round waits it out and restores, exit 0" "0/yes/no/yes" \
+  "$rc/$(grep -q 'variable set CI_RUNNER --repo github.com/acme/api --body local' "$calls" && echo yes || echo no)/$([ -f "$state/autoflip" ] && grep -q acme/api "$state/autoflip" && echo yes || echo no)/$( [ "$(grep -c 'actions/runners?per_page=' "$calls")" -ge 2 ] && echo yes || echo no)"
+
+# A runner that is offline through every round: the wake gives up after the
+# rounds, the entries wait for the next start or wake, the run says so.
+printf 'homefield-ci acme/api\n' >"$state/autoflip"
+printf 'homefield\n' >"$state/route-watcher/sleep-running"
+hf LIMA_STATUS=Stopped REG=0 SETTING_OUT="$settings" SVC_NAME='actions.runner.acme.test.service' \
+  GH_RUNNERS='42\toffline\tfalse\n' GH_RUNNERS_NAMED="$runner_rows" \
+  HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 HOMEFIELD_WATCH_WAKE_BACKOFF=0 -- route-watch wake
+record "route-watch wake, offline through every round: the entries wait for the next wake, exit 1" "1/yes/yes" \
+  "$rc/$(grep -q acme/api "$state/autoflip" && echo yes || echo no)/$(has "$err" 'not online after')"
+
+# The wake's restore retry (#342): the per-VM wake's wait runs out — one
+# round, the runner still offline — but by the time the run's retry pass
+# looks again, the runner is up: the entries are restored in the same run.
+# The per-VM wake's own failure stands (exit 1, the run recorded failed),
+# the way the demand scaler's tick keeps a failed result when its restore
+# retry healed the routing; the pending-restore line, not the result, is
+# what says whether anything still waits.
+printf 'homefield-ci acme/api\n' >"$state/autoflip"
+printf 'homefield\n' >"$state/route-watcher/sleep-running"
+hf LIMA_STATUS=Stopped REG=0 SETTING_OUT="$settings" SVC_NAME='actions.runner.acme.test.service' \
+  GH_RUNNERS='42\tonline\tfalse\n' GH_RUNNERS_NAMED="$runner_rows" GH_RUNNERS_OFFLINE_FIRST=1 \
+  HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=1 -- route-watch wake
+record "route-watch wake, the wait runs out but the runner comes up: the retry pass restores in the same run" "1/yes/no/wake/failed" \
+  "$rc/$(grep -q 'variable set CI_RUNNER --repo github.com/acme/api --body local' "$calls" && echo yes || echo no)/$(grep -q acme/api "$state/autoflip" 2>/dev/null && echo yes || echo no)/$(watcher_state_value last_mode)/$(watcher_state_value last_result)"
+
 # A two-VM Mac whose runners share a label: at sleep both runners go away
 # together, so neither may keep the other's repositories served — the flip's
 # still-served check must exclude every runner on this Mac.
@@ -1505,11 +1557,12 @@ record "...the plist re-resolves python3 at every start (it survives python3 mov
 # The operator's tuning at install time reaches the agent: launchd does not
 # inherit a shell's environment, so every HOMEFIELD_WATCH_* the docs document
 # must be baked into the plist's own environment block.
-iharness_env=(HOMEFIELD_WATCH_SLEEP_BUDGET=7 HOMEFIELD_WATCH_WAKE_WAIT=9 HOMEFIELD_WATCH_WAKE_BUDGET=300)
+iharness_env=(HOMEFIELD_WATCH_SLEEP_BUDGET=7 HOMEFIELD_WATCH_WAKE_WAIT=9 HOMEFIELD_WATCH_WAKE_BUDGET=300 \
+  HOMEFIELD_WATCH_WAKE_ROUNDS=4 HOMEFIELD_WATCH_WAKE_BACKOFF=11)
 iharness cmd_install --url https://github.com/acme --org --auto-route
 plist_env="$work/home/Library/LaunchAgents/com.homefield.route-watcher.plist"
-record "...the watcher budgets the operator set at install time reach the agent" "yes/yes/yes" \
-  "$(grep -q '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" && grep -A1 '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" | grep -q '<string>7</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_WAIT</key>' "$plist_env" | grep -q '<string>9</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_BUDGET</key>' "$plist_env" | grep -q '<string>300</string>' && echo yes || echo no)"
+record "...the watcher budgets the operator set at install time reach the agent" "yes/yes/yes/yes/yes" \
+  "$(grep -q '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" && grep -A1 '<key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>' "$plist_env" | grep -q '<string>7</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_WAIT</key>' "$plist_env" | grep -q '<string>9</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_BUDGET</key>' "$plist_env" | grep -q '<string>300</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_ROUNDS</key>' "$plist_env" | grep -q '<string>4</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_WATCH_WAKE_BACKOFF</key>' "$plist_env" | grep -q '<string>11</string>' && echo yes || echo no)"
 iharness_env=(HOMEFIELD_SCALE_INTERVAL=90 HOMEFIELD_SCALE_WAIT=600 HOMEFIELD_SCALE_IDLE=1800 HOMEFIELD_SCALE_MAX=6 HOMEFIELD_SCALE_TICK_BUDGET=3600)
 iharness cmd_install --url https://github.com/acme --org --auto-route
 record "...the scaler's tuning reaches the agent the same way" "yes/yes/yes/yes/yes" \

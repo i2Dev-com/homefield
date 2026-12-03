@@ -1543,6 +1543,20 @@ st_render_human() {
   # whether the agent is installed and what the last run did.
   if [ "$(state_get auto_route)" = "1" ]; then
     route_watcher_status_line
+    # The fallback's pending restores (#342): entries still in autoflip are
+    # routed repositories on hosted runners. status renders its watcher facts
+    # for a Running VM only (st_collect returns before the settings read for
+    # anything else), so an entry here is a wake or start's restore that did
+    # not land while the VM is up — the silent hosted downgrade this line
+    # exists to surface. A stopped VM's entries are the documented wait for
+    # the next start; diagnose is the surface that reports on those.
+    if [ -n "$ST_URL" ] && pending_restore_count "$ST_URL"; then
+      if [ "$PENDING_RESTORE" -gt 0 ]; then
+        local w="repositories" verb="are"
+        if [ "$PENDING_RESTORE" = 1 ]; then w="repository"; verb="is"; fi
+        echo "pending restore: ${PENDING_RESTORE} ${w} ${verb} still on hosted runners while this VM is up (a wake or start's restore did not land; bin/homefield start --instance ${INSTANCE} or the demand scaler's next tick retries it)"
+      fi
+    fi
   fi
   case "$ST_JOB" in
     running) echo "job: running" ;;
@@ -1601,6 +1615,14 @@ st_render_json() {
   fi
   if [ "$(state_get auto_route)" = "1" ]; then
     printf '  "route_watcher": %s,\n' "$(route_watcher_json)"
+    # The pending restores (#342): the count of autoflip entries still
+    # waiting, or null when the runner's URL is unknown (the scope the
+    # entries are matched against cannot be read).
+    if [ -n "$ST_URL" ] && pending_restore_count "$ST_URL"; then
+      printf '  "pending_restore": %s,\n' "$PENDING_RESTORE"
+    else
+      printf '  "pending_restore": null,\n'
+    fi
   fi
   printf '  "loopback": {"state": %s, "detail": %s}\n' \
     "$(json_str "$ST_LB_STATE")" "$(json_nstr "$ST_LB_DETAIL")"
