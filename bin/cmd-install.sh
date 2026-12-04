@@ -1732,7 +1732,10 @@ status_many() {
       # process) leaves nothing to wrap: an empty entry would make the
       # whole document invalid JSON, so the failure is reported as an
       # object instead.
-      [ -n "$out" ] || out="{\"instance\": $(json_str "$name"), \"error\": $(json_str "the report could not be collected (exit ${child_rc})")}"
+      if [ -z "$out" ]; then
+        [ "$child_rc" = 0 ] && why="no output" || why="exit ${child_rc}"
+        out="{\"instance\": $(json_str "$name"), \"error\": $(json_str "the report could not be collected ($why)")}"
+      fi
       vms="${vms}${sep}${out}"
       sep=",
 "

@@ -235,13 +235,16 @@ vm_lookup() {
 # request, since limactl create takes the template's values then. Nothing
 # when the template does not say or cannot be read; the caller says so
 # instead of inventing a number. Only a top-level key matches: an indented
-# or commented mention of the same word is not the setting.
+# or commented mention of the same word is not the setting, and an inline
+# comment after the value is not part of it.
 lima_yaml_default() {
-  local lines
+  local lines value
   [ -f "${LIMA_YAML:-}" ] || return 0
   lines="$(grep -E "^$1:" "$LIMA_YAML")" || return 0
   lines="${lines%%$'\n'*}"
-  printf '%s' "${lines#*:}" | tr -d ' \t'
+  value="${lines#*:}"
+  value="${value%%#*}"
+  printf '%s' "$value" | tr -d ' \t'
 }
 
 ensure_vm() {
