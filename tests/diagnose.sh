@@ -31,7 +31,7 @@ home="$work/home"
 mkdir -p "$stubs" "$home"
 : >"$allcalls"
 
-for t in awk cat dirname grep mktemp rm sh sleep tr; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+for t in awk cat dirname grep mktemp rm sh sleep tr sed; do ln -s "$(command -v "$t")" "$stubs/$t"; done
 
 # A Lima with one other VM, and this one when LIMA_STATUS is set. Every call
 # is logged. `shell` is the guest: see the header.
@@ -108,7 +108,26 @@ esac
 EOF
 cat >"$stubs/python3" <<'EOF'
 #!/bin/sh
-echo "Python 3.12.0"
+case "$1" in
+  -)
+    # The webhook receiver's two socket probes (webhook_port_free, then
+    # webhook_receiver_answers), told apart by their scripts on stdin:
+    # WEBHOOK_ANSWERS/WEBHOOK_PORT_FREE answer for them.
+    input="$(cat)"
+    case "$input" in
+      *healthz*) exit "${WEBHOOK_ANSWERS:-0}" ;;
+      *) exit "${WEBHOOK_PORT_FREE:-0}" ;;
+    esac
+    ;;
+  *) echo "Python 3.12.0" ;;
+esac
+EOF
+# launchctl list, for the webhook receiver's agent check.
+cat >"$stubs/launchctl" <<'EOF'
+#!/bin/sh
+case "$1" in
+  list) printf '%b' "${LAUNCHD_LIST-}" ;;
+esac
 EOF
 cat >"$stubs/brew" <<'EOF'
 #!/bin/sh
@@ -131,7 +150,7 @@ cat >"$stubs/mount" <<'EOF'
 [ -z "${MOUNT_FAIL:-}" ] || { echo "mount: cannot read /proc/mounts" >&2; exit 1; }
 printf '%s\n' "${MOUNT_OUT:-proc on /proc type proc (rw)}"
 EOF
-chmod +x "$stubs/limactl" "$stubs/gh" "$stubs/python3" "$stubs/brew" "$stubs/uname" "$stubs/sw_vers" "$stubs/mount"
+chmod +x "$stubs/limactl" "$stubs/gh" "$stubs/python3" "$stubs/brew" "$stubs/uname" "$stubs/sw_vers" "$stubs/mount" "$stubs/launchctl"
 
 
 # guest [registered|unregistered] [SEES_USERS]: the guest's file system under
@@ -651,5 +670,122 @@ record "a pending restore while the VM is down: no pending-restore problem" "1/n
   "$rc/$(has "$out" 'pending-restore')"
 
 rm -rf "$state_dir" "$home/Library/LaunchAgents"
+
+# The instance's ephemeral mode and its error records (#333): Mac-level
+# reads, so they are reported even though the guest checks above them may
+# have been skipped, and an error record is a problem with re-register as
+# the fix.
+echo "the ephemeral mode:"
+guest_fs
+state_dir="$home/.local/state/homefield"
+mkdir -p "$state_dir"
+printf 'ephemeral=1\nreset_vm=1\n' >"$state_dir/homefield.state"
+diag "${healthy[@]}" --
+record "ephemeral with the reset on: mode and reset lines, no error, exit 0" "0/yes/yes/no" \
+  "$rc/$(has "$out" '  - Mode: ephemeral (one job per registration)')/$(has "$out" '  - VM reset: on (each re-register clones a fresh VM from homefield-base)')/$(has "$out" 'ERROR')"
+
+printf 'ephemeral=1\nreset_vm=1\nreset_error=could not stop the VM to reset it\n' >"$state_dir/homefield.state"
+diag "${healthy[@]}" --
+record "a failed reset: a problem with re-register as the fix, exit 1" "1/yes/yes" \
+  "$rc/$(has "$out" 'the VM reset failed (could not stop the VM to reset it)')/$(has "$out" 'bin/homefield re-register --instance homefield retries the reset')"
+
+printf 'ephemeral=1\nephemeral_error=re-registration failed\n' >"$state_dir/homefield.state"
+diag "${healthy[@]}" --
+record "a failed re-registration: a problem of its own, exit 1" "1/yes/yes" \
+  "$rc/$(has "$out" 'the ephemeral registration is in ERROR (re-registration failed)')/$(has "$out" '     Fix: bin/homefield re-register --instance homefield')"
+
+diag "${healthy[@]}" -- --json
+record "...--json carries the mode and the error, and the problem's check name" "yes/yes" \
+  "$(has "$out" '"ephemeral": {"reset_vm": false, "reset_error": null, "error": "re-registration failed"}')/$(has "$out" '"check": "ephemeral"')"
+
+printf 'ephemeral=0\n' >"$state_dir/homefield.state"
+diag "${healthy[@]}" --
+record "not ephemeral: no mode line, exit 0" "0/no" "$rc/$(has "$out" '  - Mode: ephemeral')"
+rm -rf "$state_dir"
+
+# The demand scaler's last tick (#333), from the record the route-watcher
+# agent's helper writes. Only an installed agent has anything to say, and a
+# failed tick is a hint (it self-heals on the next tick), not a problem.
+echo "the demand scaler:"
+guest_fs
+state_dir="$home/.local/state/homefield"
+mkdir -p "$state_dir/route-watcher" "$home/Library/LaunchAgents"
+: >"$home/Library/LaunchAgents/com.homefield.route-watcher.plist"
+diag "${healthy[@]}" --
+record "the agent installed, no tick recorded: armed, no problem, exit 0" "0/yes/no" \
+  "$rc/$(has "$out" '  - Demand scaler: armed (no tick recorded yet)')/$(has "$out" 'problem')"
+
+printf 'last_tick=1\nlast_tick_at=2026-11-20 09:00:00\nlast_result=ok\nlast_action=wake\n' >"$state_dir/route-watcher/scale-state"
+diag "${healthy[@]}" --
+record "the last tick's result and action" "0/yes" \
+  "$rc/$(has "$out" '  - Demand scaler: last tick at 2026-11-20 09:00:00: ok (wake)')"
+
+printf 'last_tick=1\nlast_tick_at=2026-11-20 09:00:00\nlast_result=failed\nlast_action=stop\n' >"$state_dir/route-watcher/scale-state"
+diag "${healthy[@]}" --
+record "a failed tick: FAILED in the line, a hint naming the log, exit 0" "0/yes/yes" \
+  "$rc/$(has "$out" '  - Demand scaler: last tick at 2026-11-20 09:00:00: FAILED (stop)')/$(has "$out" "the demand scaler's last tick")"
+
+diag "${healthy[@]}" -- --json
+record "...--json carries the failed tick" "yes" \
+  "$(has "$out" '"demand_scaler": {"state": "failed", "last_tick": "2026-11-20 09:00:00", "last_result": "failed", "last_action": "stop"}')"
+
+rm -rf "$home/Library/LaunchAgents"
+diag "${healthy[@]}" --
+record "no route-watcher agent: no scaler line" "0/no" "$rc/$(has "$out" 'Demand scaler')"
+rm -rf "$state_dir"
+
+# The webhook receiver's pieces (#333), the ones `webhook status` reports
+# from the same read-only checks: the agent, the setup's config and secret,
+# and the receiver's healthz. A receiver that is not serving is a problem —
+# a dark VM's wake then waits for the tick interval.
+echo "the webhook receiver:"
+guest_fs
+state_dir="$home/.local/state/homefield"
+mkdir -p "$state_dir/route-watcher/webhook" "$home/Library/LaunchAgents"
+: >"$home/Library/LaunchAgents/com.homefield.webhook.plist"
+printf 'hostname=hooks.example.com\nport=8787\n' >"$state_dir/route-watcher/webhook/config"
+printf 'secret' >"$state_dir/route-watcher/webhook/secret"
+diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' "${healthy[@]}" --
+record "loaded and listening: the receiver's line, no problem, exit 0" "0/yes/no" \
+  "$rc/$(has "$out" '  - Webhook receiver: agent loaded, receiver listening on 127.0.0.1:8787 (https://hooks.example.com/webhook)')/$(has "$out" 'problem')"
+
+diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' "${healthy[@]}" -- --json
+record "...--json carries the receiver's pieces" "yes" \
+  "$(has "$out" '"webhook": {"agent": "loaded", "config": "ok", "receiver": "listening", "port": "8787", "url": "https://hooks.example.com/webhook"}')"
+
+diag "${healthy[@]}" --
+record "installed but not loaded: a problem with the load command, exit 1" "1/yes/yes" \
+  "$rc/$(has "$out" '  - Webhook receiver: agent not-loaded, receiver listening')/$(has "$out" 'the webhook receiver'"'"'s agent is installed but not loaded')"
+
+diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' WEBHOOK_ANSWERS=1 WEBHOOK_PORT_FREE=0 "${healthy[@]}" --
+record "not answering: a problem naming the port and the log, exit 1" "1/yes/yes/yes" \
+  "$rc/$(has "$out" 'receiver not answering')/$(has "$out" 'the webhook receiver is not answering on 127.0.0.1:8787')/$(has "$out" 'route-watcher/webhook/log')"
+
+diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' WEBHOOK_ANSWERS=1 WEBHOOK_PORT_FREE=1 "${healthy[@]}" --
+record "the port held by another process: a problem, exit 1" "1/yes/yes" \
+  "$rc/$(has "$out" 'port held by another process')/$(has "$out" '127.0.0.1:8787 is held by another process, not the webhook receiver')"
+
+rm -f "$state_dir/route-watcher/webhook/config"
+diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' "${healthy[@]}" --
+record "no config: an incomplete setup is a problem, exit 1" "1/yes/yes" \
+  "$rc/$(has "$out" '  - Webhook receiver: agent loaded (setup incomplete: no config)')/$(has "$out" 'homefield webhook setup --hostname <fqdn>')"
+
+rm -rf "$state_dir" "$home/Library/LaunchAgents"
+diag "${healthy[@]}" --
+record "no webhook agent: no receiver line" "0/no" "$rc/$(has "$out" 'Webhook receiver')"
+
+# A multi-VM --json run whose child dies before it renders must not wrap an
+# empty entry: the failure is an object, and the document still parses.
+echo "a child that dies before it renders:"
+out="$(HOMEFIELD_SOURCE_ONLY=1 "$BASH_BIN" -c '
+  . "$1"
+  instance_command() { return 1; }
+  diagnose_many "$(printf "homefield\nsecond")" 1
+' _ "$ROOT/bin/homefield" 2>/dev/null)"
+rc=$?
+record "diagnose_many --json, a child dead before rendering: exit 1, still one valid document" "1/2/homefield/second" \
+  "$rc/$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(len(d["vms"]), d["vms"][0]["instance"], d["vms"][1]["instance"], sep="/")' "$out" 2>/dev/null)"
+record "...each failure object names the exit, and the wrapper is unhealthy" "True/False" \
+  "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["vms"][0]["error"].endswith("(exit 1)"), d["healthy"], sep="/")' "$out" 2>/dev/null)"
 
 summary

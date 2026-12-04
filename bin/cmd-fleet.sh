@@ -41,8 +41,6 @@ fleet_status() {
   while IFS= read -r inst; do
     [ -n "$inst" ] || continue
     INSTANCE="$inst"
-    # st_collect does not clear ST_NAME/ST_URL/ST_ID when a VM is stopped or unregistered.
-    ST_NAME="" ST_GH_STATUS=""
     st_collect
 
     local vm_state="${ST_STATUS:-not created}"

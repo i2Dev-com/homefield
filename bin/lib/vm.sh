@@ -230,6 +230,20 @@ vm_lookup() {
   VM_STATUS="$(vm_status)" || die "could not ask Lima about VM ${INSTANCE} (limactl list failed, or lists it without a status); stopping here"
 }
 
+# lima_yaml_default <key>: the top-level value of <key> in the VM template
+# (cpus, memory) — what a VM created without --cpus/--memory will actually
+# request, since limactl create takes the template's values then. Nothing
+# when the template does not say or cannot be read; the caller says so
+# instead of inventing a number. Only a top-level key matches: an indented
+# or commented mention of the same word is not the setting.
+lima_yaml_default() {
+  local lines
+  [ -f "$LIMA_YAML" ] || return 0
+  lines="$(grep -E "^$1:" "$LIMA_YAML")" || return 0
+  lines="${lines%%$'\n'*}"
+  printf '%s' "${lines#*:}" | tr -d ' \t'
+}
+
 ensure_vm() {
   local cpus="$1" memory="$2" status
   vm_lookup

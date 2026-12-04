@@ -181,11 +181,24 @@ setup_vm_lines() {
   else
     echo "✓ VM ${INSTANCE} already existed (${SETUP_VM_WAS}); started"
   fi
-  if [ "${LOOPBACK_STATE:-}" = "not-verified" ]; then
-    echo "! Isolation verified (no host data mounts); host loopback not verified"
-  else
-    echo "✓ Isolation verified (no host data mounts)"
-  fi
+  # The isolation claim is about the mounts; the loopback verdict is a
+  # separate fact, and every state but verified (and the stubbed empty one)
+  # must flag it: a skipped or unverified probe is not a pass, and an open
+  # loopback is the boundary the probe exists to catch.
+  case "${LOOPBACK_STATE:-}" in
+    verified | "")
+      echo "✓ Isolation verified (no host data mounts)"
+      ;;
+    not-verified)
+      echo "! Isolation verified (no host data mounts); host loopback not verified"
+      ;;
+    skipped)
+      echo "! Isolation verified (no host data mounts); host loopback probe skipped"
+      ;;
+    open)
+      echo "! Isolation verified (no host data mounts); the VM can reach the Mac's loopback"
+      ;;
+  esac
 }
 
 WARM_STATE=""
@@ -817,7 +830,18 @@ cmd_install() {
       existing_vms=$((existing_vms + 1))
     done < <(vm_instances 2>/dev/null || true)
     if [ "$existing_vms" -ge 1 ]; then
-      log "warning: ${existing_vms} other HomeField VM(s) already exist on this Mac; this VM will request ${cpus} vCPU(s) and ${memory} memory. Size the fleet to avoid CPU/RAM contention (see docs/runbook.md, \"Scaling on one Mac\")."
+      # The numbers the new VM will request: the ones given, or the
+      # template's defaults when install was not given --cpus/--memory —
+      # an empty placeholder in the warning would name nothing.
+      local warn_cpus="$cpus" warn_memory="$memory" resources
+      [ -n "$warn_cpus" ] || warn_cpus="$(lima_yaml_default cpus)"
+      [ -n "$warn_memory" ] || warn_memory="$(lima_yaml_default memory)"
+      if [ -n "$warn_cpus" ] && [ -n "$warn_memory" ]; then
+        resources="${warn_cpus} vCPU(s) and ${warn_memory} memory"
+      else
+        resources="the VM template's default resources (they could not be read)"
+      fi
+      log "warning: ${existing_vms} other HomeField VM(s) already exist on this Mac; this VM will request ${resources}. Size the fleet to avoid CPU/RAM contention (see docs/runbook.md, \"Scaling on one Mac\")."
     fi
     prepare_registration
     prepared=1
@@ -1410,6 +1434,10 @@ st_collect() {
   ST_SVC="unknown" ST_UNIT="" ST_JOB="unknown" ST_VER="" ST_NPM="unknown"
   ST_PKGS_STATE="unknown" ST_PKGS=""; ST_ASKFAIL=0; ST_REMOVED=0
   ST_LB_STATE="unknown"; ST_LB_DETAIL=""
+  # The runner's details too: fleet status collects several VMs in one
+  # process, and a name, URL or id read for a previous VM must not stand in
+  # for this one's when it cannot be asked.
+  ST_NAME=""; ST_URL=""; ST_ID=""
   local job=0 npm=0
   # Always 0: the ask-fail case is ST_STATUS empty (a `return 1` here would
   # end status_single under set -e, before it renders anything).
@@ -1605,6 +1633,19 @@ st_render_json() {
     "$(json_str "$ST_GH")" "$(json_nstr "$ST_GH_STATUS")"
   printf '  "service": {"state": %s, "unit": %s},\n' \
     "$(json_str "$ST_SVC")" "$(json_nstr "$ST_UNIT")"
+  # The ephemeral mode and its errors, the facts st_render_ephemeral prints
+  # for the human form: the reset switch, both error records, and whether
+  # the runner is waiting for its next registration. Absent when the
+  # instance is not an ephemeral runner.
+  if [ "$(state_get ephemeral)" = "1" ]; then
+    local awaiting=false
+    if [ "$ST_SVC" != "running" ] || [ "$ST_REG" = "no" ]; then awaiting=true; fi
+    printf '  "ephemeral": {"reset_vm": %s, "reset_error": %s, "error": %s, "awaiting_reregistration": %s},\n' \
+      "$([ "$(state_get reset_vm)" = 1 ] && echo true || echo false)" \
+      "$(json_nstr "$(state_get reset_error)")" \
+      "$(json_nstr "$(state_get ephemeral_error)")" \
+      "$awaiting"
+  fi
   printf '  "job": {"state": %s},\n' "$(json_str "$ST_JOB")"
   printf '  "version": %s,\n' "$(json_nstr "$ST_VER")"
   printf '  "npm": %s,\n' "$(json_str "$ST_NPM")"
@@ -1687,6 +1728,11 @@ status_many() {
       child_rc=0
       out="$(instance_command "$name" status --json)" || child_rc=$?
       [ "$child_rc" = 0 ] || rc=1
+      # A child that died before it rendered (a refused command, a killed
+      # process) leaves nothing to wrap: an empty entry would make the
+      # whole document invalid JSON, so the failure is reported as an
+      # object instead.
+      [ -n "$out" ] || out="{\"instance\": $(json_str "$name"), \"error\": $(json_str "the report could not be collected (exit ${child_rc})")}"
       vms="${vms}${sep}${out}"
       sep=",
 "

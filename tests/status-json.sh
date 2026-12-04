@@ -220,6 +220,20 @@ record "two VMs: healthy, exit 0" "True/0" "$(json_field "$out" 'd["healthy"]')/
 stat "${healthy[@]}" LIMA_SECOND=second NPM_OUT=broken -- --json
 record "two VMs, one broken: wrapper unhealthy, exit 1" "False/1" "$(json_field "$out" 'd["healthy"]')/$rc"
 
+# A child that dies before it renders (a refused command, a killed process)
+# must not leave an empty entry that makes the whole document invalid JSON:
+# the wrapper reports the failure as an object instead.
+out="$(HOMEFIELD_SOURCE_ONLY=1 "$BASH_BIN" -c '
+  . "$1"
+  instance_command() { return 1; }
+  status_many "$(printf "homefield\nsecond")" 1
+' _ "$ROOT/bin/homefield" 2>/dev/null)"
+rc=$?
+record "status_many --json, a child dead before rendering: exit 1, still one valid document" "1/2/homefield/second" \
+  "$rc/$(json_field "$out" 'len(d["vms"])')/$(json_field "$out" 'd["vms"][0]["instance"]')/$(json_field "$out" 'd["vms"][1]["instance"]')"
+record "...the wrapper is unhealthy and each failure object names the exit" "False/True/True" \
+  "$(json_field "$out" 'd["healthy"]')/$(json_field "$out" 'd["vms"][0]["error"].endswith("(exit 1)")')/$(json_field "$out" 'd["vms"][1]["error"].endswith("(exit 1)")')"
+
 stat "${healthy[@]}" LIMA_SECOND=second --
 record "two VMs, human: two blocks, no JSON" "yes/no/0" \
   "$(has "$out" 'VM second: Running')/$(has "$out" '"vms"')/$rc"
@@ -313,6 +327,28 @@ printf 'homefield-ci acme/api github.com\n' >"$home/.local/state/homefield/autof
 stat "${healthy[@]}" -- --json
 record "pending_restore: no key when the automatic fallback is off" "False" \
   "$(json_field "$out" '"pending_restore" in d')"
+
+# The ephemeral mode and its error records, the facts the human form prints
+# as lines (tests/ephemeral.sh covers those): the reset switch, both error
+# records, and whether the runner is waiting for its next registration.
+printf 'ephemeral=1\nreset_vm=1\nreset_error=could not stop the VM to reset it\nephemeral_error=re-registration failed\n' >"$home/.local/state/homefield/homefield.state"
+stat "${healthy[@]}" -- --json
+record "ephemeral: the mode's facts in json, the runner registered and running" "True/True/could not stop the VM to reset it/re-registration failed/False" \
+  "$(json_field "$out" 'd["ephemeral"]["reset_vm"]')/$(json_field "$out" 'd["ephemeral"]["reset_error"] == "could not stop the VM to reset it"')/$(json_field "$out" 'd["ephemeral"]["reset_error"]')/$(json_field "$out" 'd["ephemeral"]["error"]')/$(json_field "$out" 'd["ephemeral"]["awaiting_reregistration"]')"
+
+stat "${healthy[@]}" SVC_ACTIVE=3 -- --json
+record "ephemeral: a runner that is not running is awaiting its registration" "True" \
+  "$(json_field "$out" 'd["ephemeral"]["awaiting_reregistration"]')"
+
+guest_fs unregistered
+stat "${healthy[@]}" -- --json
+record "ephemeral: an unregistered runner is awaiting too, healthy per its own answer" "True/True" \
+  "$(json_field "$out" 'd["ephemeral"]["awaiting_reregistration"]')/$(json_field "$out" 'd["healthy"]')"
+
+printf 'ephemeral=0\n' >"$home/.local/state/homefield/homefield.state"
+stat "${healthy[@]}" -- --json
+record "ephemeral: no key when the instance is not an ephemeral runner" "False" \
+  "$(json_field "$out" '"ephemeral" in d')"
 rm -rf "$home/.local/state/homefield" "$home/Library/LaunchAgents"
 
 summary

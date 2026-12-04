@@ -359,6 +359,26 @@ srun STUB_LOOPBACK_STATE=not-verified GH_GROUPS="$work/groups-none" GH_REPOS='' 
 record "...when the loopback probe could not verify, the isolation line flags it" "0/yes/no/1" \
   "$rc/$(has "$out" '! Isolation verified (no host data mounts); host loopback not verified')/$(has "$out" '✓ Isolation verified (no host data mounts)')/$(marks '!')"
 
+srun STUB_LOOPBACK_STATE=skipped GH_GROUPS="$work/groups-none" GH_REPOS='' -- cmd_setup --url $org
+record "...when the loopback probe was skipped, the isolation line flags it too, not a plain pass" "0/yes/no/1" \
+  "$rc/$(has "$out" '! Isolation verified (no host data mounts); host loopback probe skipped')/$(has "$out" '✓ Isolation verified (no host data mounts)')/$(marks '!')"
+
+srun STUB_LOOPBACK_STATE=open GH_GROUPS="$work/groups-none" GH_REPOS='' -- cmd_setup --url $org
+record "...when the loopback is open, the isolation line says the VM reaches the Mac" "0/yes/no/1" \
+  "$rc/$(has "$out" '! Isolation verified (no host data mounts); the VM can reach the Mac'"'"'s loopback')/$(has "$out" '✓ Isolation verified (no host data mounts)')/$(marks '!')"
+
+# The other-VMs warning names the resources the new VM will request. Without
+# --cpus/--memory those are the template's defaults, not empty placeholders.
+mkdir -p "$work/home/.lima/other-vm"
+printf '%s\n' '# Lima VM for the local GitHub Actions runner.' >"$work/home/.lima/other-vm/lima.yaml"
+srun GH_GROUPS="$work/groups-none" GH_REPOS='' -- cmd_setup --url $org
+record "another HomeField VM exists: the warning names the template's default cpus and memory" "yes" \
+  "$(has "$out" 'warning: 1 other HomeField VM(s) already exist on this Mac; this VM will request 6 vCPU(s) and 5GiB memory')"
+srun GH_GROUPS="$work/groups-none" GH_REPOS='' -- cmd_setup --url $org --cpus 8 --memory 12GiB
+record "...the given --cpus/--memory are the ones named" "yes" \
+  "$(has "$out" 'this VM will request 8 vCPU(s) and 12GiB memory')"
+rm -rf "$work/home/.lima/other-vm"
+
 srun GH_REPOS=$'acme/app\nacme/api\n' -- cmd_setup --url $org
 record "an existing selected group: said to exist, not to be created" "yes/no/0" \
   "$(has "$out" '✓ Runner group homefield-ci exists (selected repositories, public off)')/$(has "$out" 'created (selected')/$(called 'POST')"
