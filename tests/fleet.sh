@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # tests/fleet.sh — fleet status/start/stop, --json output, and multi-VM install guard.
 #
+# The clock is controlled: `date` is a stub answering CLOCK_EPOCH, and every
+# fixture's timestamp is an offset from the same epoch, so the suite never
+# observes the host's clock (#357).
+#
 # Run:  bash tests/fleet.sh
 # Exit: 0 when every case passes, 1 otherwise.
 
@@ -88,6 +92,24 @@ case "${1-}" in
 esac
 EOF
 chmod +x "$TMP/bin/limactl" "$TMP/bin/gh" "$TMP/bin/uname" "$TMP/bin/scutil" "$TMP/bin/sysctl"
+
+# A controlled clock: the tick reads `date +%s` (the demand wait, the idle
+# cooldown, the last-tick record) and the fixtures build their offsets from
+# the same constant, so nothing here observes the host's clock — the suite's
+# rule is that tests never observe ambient host state, time included (#357).
+# The formats are the ones bin/ uses: %s for arithmetic, the formatted form
+# for the record's *_at lines; anything else fails loudly, the way routing.sh's
+# stub does.
+export CLOCK_EPOCH=1700000000
+cat > "$TMP/bin/date" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "+%s") printf '%s\n' "${CLOCK_EPOCH:?CLOCK_EPOCH not set}" ;;
+  "+%Y-%m-%d %H:%M:%S") printf '2023-11-14 22:13:20\n' ;;
+  *) echo "date stub: unsupported format: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$TMP/bin/date"
 
 # Source bin/homefield in a subshell-safe way.
 # shellcheck disable=SC2034
@@ -527,20 +549,9 @@ record "the restore retry: a Running online auto_route VM restores flipped repos
 # must not spend the whole wake on a single wait. The stub answers offline
 # for the first runner-list poll, online after; the polls are counted in the
 # suite's call log, because the tick runs in a command substitution. The
-# clock is controlled: the tick reads `date +%s` (the demand wait, the
-# last-tick record), and the suite's rule is that tests never observe the
-# host's clock — the fixture's queued-since and the tick's now come from
-# the same fixed epoch, so the queued job has always waited ~1000 s.
-mkdir -p "$TMP/bin-clock"
-cat > "$TMP/bin-clock/date" <<'EOF'
-#!/usr/bin/env bash
-case "${1-}" in
-  +%s) printf '%s\n' "${CLOCK_EPOCH:-1700000000}" ;;
-  *) echo "date stub: unexpected: $*" >&2; exit 99 ;;
-esac
-EOF
-chmod +x "$TMP/bin-clock/date"
-CLOCK_EPOCH=1700000000
+# clock is the suite's controlled one: the fixture's queued-since and the
+# tick's now both read CLOCK_EPOCH, so the queued job has always waited
+# ~1000 s.
 runner_on_github() {
   printf 'wake-poll\n' >>"$calls"
   if [ "$(called '^wake-poll$')" -le "${WAKE_OFFLINE_FIRST:-0}" ]; then
@@ -552,11 +563,11 @@ runner_on_github() {
 }
 HOMEFIELD_SCALE_ZERO=""
 VM1_STATUS="Stopped"
-QUEUED_SINCE="$((CLOCK_EPOCH - 1000))"
+QUEUED_SINCE="$(( $(date +%s) - 1000 ))"
 printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
 printf 'homefield-1|https://github.com/org/repo|homefield-ci|1\n' >"$RECORDS/scale-dark"
 : >"$calls"
-rc=0; out="$(PATH="$TMP/bin-clock:$PATH" HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
+rc=0; out="$(HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
   HOMEFIELD_WATCH_WAKE_BACKOFF=0 WAKE_OFFLINE_FIRST=1 fleet_watch_tick 2>&1)" || rc=$?
 record "the wake's rounds wait out a slow runner: started and restored" "1/1/0" \
   "$(called '^scale:start --instance homefield-1$')/$(called '^restore:https://github.com/org/repo:mac-1$')/$(nonzero "$rc")"
@@ -566,16 +577,14 @@ record "...the runner was polled twice before it came online" "2" "$(called '^wa
 # rounds, the start still counts (the VM is up), and the tick fails loudly.
 printf 'homefield-1|https://github.com/org/repo|homefield-ci|1\n' >"$RECORDS/scale-dark"
 : >"$calls"
-rc=0; out="$(PATH="$TMP/bin-clock:$PATH" HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
+rc=0; out="$(HOMEFIELD_WATCH_WAKE_WAIT=1 HOMEFIELD_WATCH_WAKE_ROUNDS=2 \
   HOMEFIELD_WATCH_WAKE_BACKOFF=0 WAKE_OFFLINE_FIRST=99 fleet_watch_tick 2>&1)" || rc=$?
 record "the wake offline through every round: no restore, the tick fails" "0/nonzero/yes" \
   "$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'not online after its wait rounds')"
 record "...the VM the start landed still drops its dark line" "no" \
   "$(grep -q '^homefield-1|' "$RECORDS/scale-dark" 2>/dev/null && echo yes || echo no)"
-# Restore the suite's always-online stub for the sections below (a
-# suite-wide controlled clock is tracked in #357).
+# Restore the suite's always-online stub for the sections below.
 runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
-unset CLOCK_EPOCH
 
 # 16. A stop that exits nonzero but stopped the VM anyway (the fallback's
 # flip could not be proven) still counts as dark: the dark line is written
