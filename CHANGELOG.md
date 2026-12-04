@@ -11,10 +11,11 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
-Fixes the demand scaler's spare creation and tick bookkeeping (#332), and
-the route watcher's wake, which gave up on a runner that was slow to come
+Fixes the demand scaler's spare creation and tick bookkeeping (#332), the
+route watcher's wake, which gave up on a runner that was slow to come
 online and left the flipped repositories hosted until the next start
-(#342). Every change is compatible: the scaler creates spares it previously
+(#342), and six reporting defects `status`, `setup` and `diagnose` carried
+(#333). Every change is compatible: the scaler creates spares it previously
 refused for good primaries (hooks the recorded presets explain), skips
 runner names it previously died on, and stops making API calls it cannot
 act on — no guard, default or refusal changes for workflows that pass
