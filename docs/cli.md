@@ -114,6 +114,14 @@ produce, and print nothing else on stdout.
               "group": {"state": "checked", "name": "homefield-ci", "id": "7",
                          "visibility": "selected", "allows_public": false,
                          "repositories": ["acme/app"], "detail": null}},
+  "ephemeral": {"reset_vm": true, "reset_error": null, "error": null},
+  "route_watcher": {"state": "installed", "last_run": "2026-11-20 08:00:00",
+                     "last_mode": "wake", "last_result": "ok"},
+  "demand_scaler": {"state": "ok", "last_tick": "2026-11-20 09:00:00",
+                     "last_result": "ok", "last_action": "wake"},
+  "webhook": {"agent": "loaded", "config": "ok", "secret": "present",
+               "receiver": "listening", "port": "8787",
+               "url": "https://hooks.example.com/webhook"},
   "prerequisites": [{"name": "Lima", "status": "ok", "message": "..."}],
   "problems": [],
   "warnings": [],
@@ -121,11 +129,26 @@ produce, and print nothing else on stdout.
 }
 ```
 
+`ephemeral` is present only for an `--ephemeral` instance: the saved reset
+switch and both error records (the reset's and the registration's, `null`
+when none). `route_watcher` is present when the automatic fallback is on;
+`demand_scaler` when the route-watcher agent is installed (its state is
+`ok`, `failed` or `no-run`; a failed tick is a hint, not a problem — the
+next tick answers the demand it left queued); `webhook` when the receiver's
+agent is installed (`agent` is `loaded` or `not-loaded`, `config` `ok` or
+`missing`, `secret` `present` or `missing` — the receiver answers its
+healthz without the secret, but every delivery is refused, so a missing
+one is a problem — `receiver` `listening`, `not-answering` or
+`port-held`). Each
+degraded piece is a `problems` entry with its fix.
+
 For every VM on the Mac, the wrapper is
 `{"instances": [...], "healthy": <bool>, "prerequisites": [...], "vms": [<object>...]}`;
 a field that could not be checked is `null`; `problems` carries a
 `{check, message, fix}` pair per problem found, and `warnings`/`hints` carry
-the notes that are not problems.
+the notes that are not problems. A child that dies before it renders is
+reported as `{"instance": ..., "error": ...}` instead of invalidating the
+document.
 
 `status --json` — the same facts as the human report, one object per VM:
 
@@ -142,6 +165,7 @@ the notes that are not problems.
   "version": "2.338.0",
   "npm": "ok",
   "extra_packages": ["libpq-dev"],
+  "ephemeral": {"reset_vm": true, "reset_error": null, "error": null, "awaiting_reregistration": false},
   "loopback": {"state": "verified", "detail": "closed (the guest cannot reach the Mac's 127.0.0.1)"}
 }
 ```
@@ -149,10 +173,14 @@ the notes that are not problems.
 `on_github.state` is `listed`, `not_listed`, `timeout` or `not_checked`;
 `job.state` is `running`, `idle` or `unknown`; `npm` is `ok`, `broken` or
 `unknown`; `loopback.state` is `verified`, `not-verified`, `open`, `stale`,
-`skipped` or `unknown`. `healthy` is false when a fact that must be answerable was not (a
+`skipped` or `unknown`. `ephemeral` is present only for an `--ephemeral`
+instance, with the reset switch, both error records, and whether the runner
+is awaiting its next registration. `healthy` is false when a fact that must be answerable was not (a
 job or npm state unknown, the runner removed from GitHub, the VM unaskable) —
 the same facts the exit status carries. For every VM on the Mac, the wrapper
-is `{"instances": [...], "healthy": <bool>, "vms": [<object>...]}`.
+is `{"instances": [...], "healthy": <bool>, "vms": [<object>...]}`; a child
+that dies before it renders is reported as
+`{"instance": ..., "error": ...}` instead of invalidating the document.
 
 `report --json` — the same rows the human form prints, as objects:
 repository, day, queue wait, duration, minutes, local against hosted.

@@ -129,7 +129,9 @@ vm_instances() {
 
 # shellcheck disable=SC2034
 st_collect() {
-  ST_GH_STATUS=""
+  # The real st_collect resets the runner's details between VMs; this mock
+  # mirrors that, so a stopped VM does not inherit the previous one's name.
+  ST_NAME="" ST_URL="" ST_ID="" ST_GH_STATUS=""
   case "$MOCK_MODE:$INSTANCE" in
     multi:homefield-1)
       ST_STATUS="Running"

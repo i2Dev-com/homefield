@@ -1122,7 +1122,9 @@ the whole feature.
 
 Not sure which row applies? `bin/homefield diagnose` checks the VM, the runner
 (including whether GitHub lists it, online or offline, busy or idle), the
-runner group and the prerequisites in one read-only pass, and ends with
+runner group, the instance's ephemeral mode and its error records, the
+demand scaler's last tick, the webhook receiver's pieces and the
+prerequisites in one read-only pass, and ends with
 "Summary:": either healthy, or each problem with the command that fixes it. It
 never starts the VM or changes anything, and it skips the checks inside a
 stopped VM (saying so). It exits 0 when healthy and 1 on any problem;

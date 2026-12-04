@@ -32,6 +32,9 @@ DG_GH="" DG_GH_WHY="" DG_GH_STATUS="" DG_GH_BUSY=""
 DG_SVC="" DG_UNIT="" DG_VER="" DG_PKGS_STATE="" DG_PKGS="" DG_NPM=""
 DG_SCOPE="" DG_GROUP="" DG_GROUP_WHY="" DG_GROUP_NAME="" DG_GROUP_ID=""
 DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
+DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
+DG_SCALER="off" DG_SCALER_AT="" DG_SCALER_RESULT="" DG_SCALER_ACTION=""
+DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
 DG_P_CHECK=() DG_P_MSG=() DG_P_FIX=() DG_WARN=() DG_HINT=()
 
 dg_reset() {
@@ -42,6 +45,9 @@ dg_reset() {
   DG_SVC="skipped" DG_UNIT="" DG_VER="" DG_PKGS_STATE="skipped" DG_PKGS="" DG_NPM="skipped"
   DG_SCOPE="" DG_GROUP="skipped" DG_GROUP_WHY="" DG_GROUP_NAME="" DG_GROUP_ID=""
   DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
+  DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
+  DG_SCALER="off" DG_SCALER_AT="" DG_SCALER_RESULT="" DG_SCALER_ACTION=""
+  DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
   DG_P_CHECK=() DG_P_MSG=() DG_P_FIX=() DG_WARN=() DG_HINT=()
 }
 
@@ -159,7 +165,10 @@ dg_collect_guest() {
     fi
   fi
   DG_VER="$(runner_version)"
-  raw="$(runner_extra_packages)"
+  # The probe's failure is absorbed, the way status's is: a transient guest
+  # error is a report with no package list, not an aborted diagnose.
+  raw=""
+  raw="$(runner_extra_packages)" || raw=""
   read -ra words <<<"$raw"
   for ((i = 0; i < ${#words[@]}; i++)); do
     DG_PKGS="${DG_PKGS:+$DG_PKGS }${words[i]}"
@@ -217,6 +226,123 @@ dg_collect_watcher() {
         "${PENDING_RESTORE} ${w} ${verb} still on hosted runners while VM ${INSTANCE} is up: a wake or start's restore did not land" \
         "bin/homefield start --instance ${INSTANCE} (or the demand scaler's next tick) retries the restore"
     fi
+  fi
+  return 0
+}
+
+# dg_collect_state: the instance's own state file — the ephemeral mode and
+# its error records — Mac-level reads, like the watcher's, so they are
+# asked even when the VM is not. An error record is a problem: the runner
+# is not re-registering, or the reset is not running, and re-register is
+# the fix for both.
+dg_collect_state() {
+  DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
+  [ "$(state_get ephemeral)" = "1" ] || return 0
+  DG_EPH=1
+  DG_RESET_VM="$(state_get reset_vm)"
+  DG_RESET_ERR="$(state_get reset_error)"
+  DG_EPH_ERR="$(state_get ephemeral_error)"
+  if [ -n "$DG_RESET_ERR" ]; then
+    dg_problem vm-reset \
+      "the VM reset failed (${DG_RESET_ERR}); the runner still re-registers, but every registration clones the stale VM" \
+      "bin/homefield re-register --instance ${INSTANCE} retries the reset"
+  fi
+  if [ -n "$DG_EPH_ERR" ]; then
+    dg_problem ephemeral \
+      "the ephemeral registration is in ERROR (${DG_EPH_ERR}); the runner takes no jobs until it re-registers" \
+      "bin/homefield re-register --instance ${INSTANCE}"
+  fi
+  return 0
+}
+
+# dg_collect_scaler: the demand scaler's last tick, from the record the
+# route-watcher agent's helper writes (fleet watch's own state). Only
+# interesting when the agent is installed — the same agent drives the
+# ticks — and a failed tick is a hint, not a problem: it scales nothing
+# and says so, and the next interval's tick answers the demand it left
+# queued.
+dg_collect_scaler() {
+  DG_SCALER="off" DG_SCALER_AT="" DG_SCALER_RESULT="" DG_SCALER_ACTION=""
+  [ -f "$(route_watcher_plist_path)" ] || return 0
+  local f key value
+  f="$(scale_state_file)"
+  if [ -f "$f" ]; then
+    while IFS='=' read -r key value || [ -n "$key" ]; do
+      case "$key" in
+        last_tick_at) DG_SCALER_AT="$value" ;;
+        last_result) DG_SCALER_RESULT="$value" ;;
+        last_action) DG_SCALER_ACTION="$value" ;;
+      esac
+    done <"$f"
+  fi
+  if [ -z "$DG_SCALER_AT" ]; then
+    DG_SCALER="no-run"
+  elif [ "$DG_SCALER_RESULT" = "failed" ]; then
+    DG_SCALER="failed"
+    dg_hint "the demand scaler's last tick (${DG_SCALER_AT}) did not finish; the demand it did not serve waits for the next tick — see $(route_watcher_log_file)"
+  else
+    DG_SCALER="ok"
+  fi
+  return 0
+}
+
+# dg_collect_webhook: the webhook receiver's pieces, the ones `webhook
+# status` reports, from the same read-only checks: whether the agent is
+# loaded, whether the setup's config and secret are there, and whether the
+# receiver answers its healthz on the loopback port. Only interesting when
+# the agent is installed — a Mac without the receiver shows nothing. Each
+# degraded piece is a problem: a receiver that is not serving deliveries
+# leaves a dark VM's wake waiting for the tick interval.
+dg_collect_webhook() {
+  DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
+  [ -f "$(webhook_plist_path)" ] || return 0
+  DG_WEBHOOK=1
+  local list hostname="" port=""
+  list="$(launchctl list 2>/dev/null || true)"
+  case "$list" in
+    *"com.homefield.webhook"*) DG_WEBHOOK_AGENT="loaded" ;;
+    *) DG_WEBHOOK_AGENT="not-loaded" ;;
+  esac
+  if [ "$DG_WEBHOOK_AGENT" = "not-loaded" ]; then
+    dg_problem webhook \
+      "the webhook receiver's agent is installed but not loaded; deliveries are not served" \
+      "launchctl load $(webhook_plist_path)"
+  fi
+  hostname="$(webhook_config_get hostname || true)"
+  port="$(webhook_config_get port || true)"
+  if [ -z "$hostname" ] || [ -z "$port" ]; then
+    DG_WEBHOOK_CONFIG="missing"
+    dg_problem webhook \
+      "the webhook receiver's setup is incomplete (its config does not name a hostname and a port)" \
+      "re-run 'homefield webhook setup --hostname <fqdn>'"
+    return 0
+  fi
+  DG_WEBHOOK_CONFIG="ok"
+  DG_WEBHOOK_PORT="$port"
+  DG_WEBHOOK_URL="https://${hostname}/webhook"
+  # The secret too: the receiver answers its healthz without it, but every
+  # delivery is refused (503) — webhook status checks it for the same
+  # reason. Presence only; the value is never read here.
+  if [ -s "$(webhook_secret_file)" ]; then
+    DG_WEBHOOK_SECRET="present"
+  else
+    DG_WEBHOOK_SECRET="missing"
+    dg_problem webhook \
+      "the webhook receiver's secret is missing or empty; every delivery is refused" \
+      "re-run 'homefield webhook setup'"
+  fi
+  if webhook_receiver_answers "$port"; then
+    DG_WEBHOOK_RECEIVER="listening"
+  elif webhook_port_free "$port"; then
+    DG_WEBHOOK_RECEIVER="not-answering"
+    dg_problem webhook \
+      "the webhook receiver is not answering on 127.0.0.1:${port}" \
+      "check $(webhook_log_file); re-run 'homefield webhook setup' if it does not come back"
+  else
+    DG_WEBHOOK_RECEIVER="port-held"
+    dg_problem webhook \
+      "127.0.0.1:${port} is held by another process, not the webhook receiver" \
+      "re-run 'homefield webhook setup' with another --port"
   fi
   return 0
 }
@@ -441,6 +567,14 @@ dg_render_human() {
       echo "  - npm: skipped (${why})"
     fi
   fi
+  # The instance's ephemeral mode and its reset switch, the facts status
+  # prints for them; their error records are problems, in the summary.
+  if [ "$DG_EPH" = 1 ]; then
+    echo "  - Mode: ephemeral (one job per registration)"
+    if [ "$DG_RESET_VM" = 1 ]; then
+      echo "  - VM reset: on (each re-register clones a fresh VM from ${INSTANCE}-base)"
+    fi
+  fi
   case "$DG_WATCHER" in
     off) ;;
     not-installed)
@@ -456,6 +590,30 @@ dg_render_human() {
       echo "  - Route watcher: installed (last ran ${DG_WATCHER_MODE} at ${DG_WATCHER_RUN_AT}: ${DG_WATCHER_RESULT})"
       ;;
   esac
+  case "$DG_SCALER" in
+    off) ;;
+    no-run) echo "  - Demand scaler: armed (no tick recorded yet)" ;;
+    failed) echo "  - Demand scaler: last tick at ${DG_SCALER_AT}: $(color_wrap 3 FAILED) (${DG_SCALER_ACTION})" ;;
+    ok) echo "  - Demand scaler: last tick at ${DG_SCALER_AT}: ${DG_SCALER_RESULT} (${DG_SCALER_ACTION})" ;;
+  esac
+  if [ "$DG_WEBHOOK" = 1 ]; then
+    case "$DG_WEBHOOK_CONFIG" in
+      missing)
+        echo "  - Webhook receiver: agent ${DG_WEBHOOK_AGENT} (setup incomplete: no config)"
+        ;;
+      *)
+        local recv
+        case "$DG_WEBHOOK_RECEIVER" in
+          listening) recv="receiver listening on 127.0.0.1:${DG_WEBHOOK_PORT}" ;;
+          not-answering) recv="$(color_wrap 3 "receiver not answering") on 127.0.0.1:${DG_WEBHOOK_PORT}" ;;
+          port-held) recv="$(color_wrap 3 "port held by another process") on 127.0.0.1:${DG_WEBHOOK_PORT}" ;;
+          *) recv="receiver not checked" ;;
+        esac
+        [ "$DG_WEBHOOK_SECRET" = "missing" ] && recv="${recv}; secret missing"
+        echo "  - Webhook receiver: agent ${DG_WEBHOOK_AGENT}, ${recv} (${DG_WEBHOOK_URL})"
+        ;;
+    esac
+  fi
   echo ""
   echo "GitHub:"
   case "$DG_GROUP" in
@@ -555,9 +713,25 @@ dg_render_json() {
   if [ "$DG_GROUP_VIS" = selected ] && [ "$DG_GROUP" = checked ]; then json_lines "$DG_REPOS"; else printf null; fi
   printf ', "detail": %s}\n' "$(json_nstr "$DG_GROUP_WHY")"
   printf '  },\n'
+  # The instance's ephemeral mode and its error records, the same facts the
+  # human form prints as lines (and reports as problems).
+  if [ "$DG_EPH" = 1 ]; then
+    printf '  "ephemeral": {"reset_vm": %s, "reset_error": %s, "error": %s},\n' \
+      "$([ "$DG_RESET_VM" = 1 ] && echo true || echo false)" \
+      "$(json_nstr "$DG_RESET_ERR")" "$(json_nstr "$DG_EPH_ERR")"
+  fi
   if [ "$DG_WATCHER" != off ]; then
     printf '  "route_watcher": {"state": %s, "last_run": %s, "last_mode": %s, "last_result": %s},\n' \
       "$(json_str "$DG_WATCHER")" "$(json_nstr "$DG_WATCHER_RUN_AT")" "$(json_nstr "$DG_WATCHER_MODE")" "$(json_nstr "$DG_WATCHER_RESULT")"
+  fi
+  if [ "$DG_SCALER" != off ]; then
+    printf '  "demand_scaler": {"state": %s, "last_tick": %s, "last_result": %s, "last_action": %s},\n' \
+      "$(json_str "$DG_SCALER")" "$(json_nstr "$DG_SCALER_AT")" "$(json_nstr "$DG_SCALER_RESULT")" "$(json_nstr "$DG_SCALER_ACTION")"
+  fi
+  if [ "$DG_WEBHOOK" = 1 ]; then
+    printf '  "webhook": {"agent": %s, "config": %s, "secret": %s, "receiver": %s, "port": %s, "url": %s},\n' \
+      "$(json_str "$DG_WEBHOOK_AGENT")" "$(json_str "$DG_WEBHOOK_CONFIG")" "$(json_nstr "$DG_WEBHOOK_SECRET")" "$(json_str "$DG_WEBHOOK_RECEIVER")" \
+      "$(json_nstr "$DG_WEBHOOK_PORT")" "$(json_nstr "$DG_WEBHOOK_URL")"
   fi
   if [ "${HOMEFIELD_DIAGNOSE_SKIP_PREREQS:-}" != 1 ]; then
     printf '  "prerequisites": '
@@ -606,7 +780,10 @@ diagnose_single() {
   dg_reset
   dg_collect_prerequisites
   dg_collect_vm
+  dg_collect_state
   dg_collect_watcher
+  dg_collect_scaler
+  dg_collect_webhook
   dg_collect_group
   if [ "$json" = 1 ]; then dg_render_json; else dg_render_human; fi
   [ "${#DG_P_MSG[@]}" -eq 0 ]
@@ -640,6 +817,14 @@ diagnose_many() {
       child_rc=0
       out="$(HOMEFIELD_DIAGNOSE_SKIP_PREREQS=1 instance_command "$name" diagnose --json)" || child_rc=$?
       [ "$child_rc" = 0 ] || rc=1
+      # A child that died before it rendered (a refused command, a killed
+      # process) leaves nothing to wrap: an empty entry would make the
+      # whole document invalid JSON, so the failure is reported as an
+      # object instead.
+      if [ -z "$out" ]; then
+        [ "$child_rc" = 0 ] && why="no output" || why="exit ${child_rc}"
+        out="{\"instance\": $(json_str "$name"), \"error\": $(json_str "the report could not be collected ($why)")}"
+      fi
       vms="${vms}${sep}${out}"
       sep=",
 "

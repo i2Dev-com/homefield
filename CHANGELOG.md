@@ -11,10 +11,11 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
-Fixes the demand scaler's spare creation and tick bookkeeping (#332), and
-the route watcher's wake, which gave up on a runner that was slow to come
+Fixes the demand scaler's spare creation and tick bookkeeping (#332), the
+route watcher's wake, which gave up on a runner that was slow to come
 online and left the flipped repositories hosted until the next start
-(#342). Every change is compatible: the scaler creates spares it previously
+(#342), and six reporting defects `status`, `setup` and `diagnose` carried
+(#333). Every change is compatible: the scaler creates spares it previously
 refused for good primaries (hooks the recorded presets explain), skips
 runner names it previously died on, and stops making API calls it cannot
 act on — no guard, default or refusal changes for workflows that pass
@@ -90,6 +91,32 @@ today.
   documented wait for the next start, and diagnose stays quiet about
   them. The count matches the `autoflip` entries by host and
   registration scope only, read-only, no GitHub ask.
+
+- Fixed: six reporting defects `status`, `setup` and `diagnose` carried
+  (#333). `status --json` now carries the ephemeral mode's facts the human
+  form prints — the saved reset switch, both error records, and whether the
+  runner is awaiting its next registration — and `st_collect` resets the
+  runner's name, URL and id between VMs, so `fleet status` cannot show one
+  VM's runner on the row of a VM that cannot be asked (the workaround
+  `fleet status` carried for its own loop is gone with the cause). A child
+  that dies before it renders no longer makes a multi-VM `status --json` or
+  `diagnose --json` document invalid: the failure is reported as
+  `{"instance": ..., "error": ...}`. A transient guest error while reading
+  the extra-packages list no longer aborts `diagnose`; the report renders
+  with the list unknown. `diagnose` now also reports the instance's
+  ephemeral mode and its error records (a problem with re-register as the
+  fix), the demand scaler's last tick (a failed tick is a hint, not a
+  problem), and the webhook receiver's pieces — agent, config, secret, and
+  whether the receiver answers its healthz (a missing secret passes the
+  healthz but refuses every delivery, so it is a problem) — each degraded
+  piece a problem with its
+  fix, in the human and the `--json` form. `setup`'s isolation summary line
+  no longer claims a plain pass when the loopback probe was skipped or the
+  VM can reach the Mac's loopback: both flag the line. And the
+  other-VMs-capacity warning names the resources the VM will actually
+  request — the template's `cpus`/`memory` when `--cpus`/`--memory` were
+  not given, instead of empty placeholders. Every change is compatible:
+  `--json` gains optional keys, and the human forms only say more.
 
 ## v0.6.1 (2026-12-01)
 
