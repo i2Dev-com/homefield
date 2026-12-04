@@ -238,7 +238,7 @@ vm_lookup() {
 # or commented mention of the same word is not the setting.
 lima_yaml_default() {
   local lines
-  [ -f "$LIMA_YAML" ] || return 0
+  [ -f "${LIMA_YAML:-}" ] || return 0
   lines="$(grep -E "^$1:" "$LIMA_YAML")" || return 0
   lines="${lines%%$'\n'*}"
   printf '%s' "${lines#*:}" | tr -d ' \t'
