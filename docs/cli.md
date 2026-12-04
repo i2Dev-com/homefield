@@ -119,8 +119,9 @@ produce, and print nothing else on stdout.
                      "last_mode": "wake", "last_result": "ok"},
   "demand_scaler": {"state": "ok", "last_tick": "2026-11-20 09:00:00",
                      "last_result": "ok", "last_action": "wake"},
-  "webhook": {"agent": "loaded", "config": "ok", "receiver": "listening",
-               "port": "8787", "url": "https://hooks.example.com/webhook"},
+  "webhook": {"agent": "loaded", "config": "ok", "secret": "present",
+               "receiver": "listening", "port": "8787",
+               "url": "https://hooks.example.com/webhook"},
   "prerequisites": [{"name": "Lima", "status": "ok", "message": "..."}],
   "problems": [],
   "warnings": [],
@@ -135,7 +136,10 @@ when none). `route_watcher` is present when the automatic fallback is on;
 `ok`, `failed` or `no-run`; a failed tick is a hint, not a problem — the
 next tick answers the demand it left queued); `webhook` when the receiver's
 agent is installed (`agent` is `loaded` or `not-loaded`, `config` `ok` or
-`missing`, `receiver` `listening`, `not-answering` or `port-held`). Each
+`missing`, `secret` `present` or `missing` — the receiver answers its
+healthz without the secret, but every delivery is refused, so a missing
+one is a problem — `receiver` `listening`, `not-answering` or
+`port-held`). Each
 degraded piece is a `problems` entry with its fix.
 
 For every VM on the Mac, the wrapper is

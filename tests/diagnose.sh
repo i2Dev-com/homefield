@@ -751,7 +751,18 @@ record "loaded and listening: the receiver's line, no problem, exit 0" "0/yes/no
 
 diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' "${healthy[@]}" -- --json
 record "...--json carries the receiver's pieces" "yes" \
-  "$(has "$out" '"webhook": {"agent": "loaded", "config": "ok", "receiver": "listening", "port": "8787", "url": "https://hooks.example.com/webhook"}')"
+  "$(has "$out" '"webhook": {"agent": "loaded", "config": "ok", "secret": "present", "receiver": "listening", "port": "8787", "url": "https://hooks.example.com/webhook"}')"
+
+rm -f "$state_dir/route-watcher/webhook/secret"
+diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' "${healthy[@]}" --
+record "no secret: a problem, the receiver's facts still reported, exit 1" "1/yes/yes/yes" \
+  "$rc/$(has "$out" "the webhook receiver's secret is missing or empty")/$(has "$out" 'secret missing')/$(has "$out" 'receiver listening on 127.0.0.1:8787')"
+
+diag LAUNCHD_LIST=$'1234\t0\tcom.homefield.webhook\n' "${healthy[@]}" -- --json
+record "...--json carries the secret as missing" "yes" \
+  "$(has "$out" '"webhook": {"agent": "loaded", "config": "ok", "secret": "missing", "receiver": "listening"')"
+
+printf 'secret' >"$state_dir/route-watcher/webhook/secret"
 
 diag "${healthy[@]}" --
 record "installed but not loaded: a problem with the load command, exit 1" "1/yes/yes" \

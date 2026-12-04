@@ -34,7 +34,7 @@ DG_SCOPE="" DG_GROUP="" DG_GROUP_WHY="" DG_GROUP_NAME="" DG_GROUP_ID=""
 DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
 DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
 DG_SCALER="off" DG_SCALER_AT="" DG_SCALER_RESULT="" DG_SCALER_ACTION=""
-DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
+DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
 DG_P_CHECK=() DG_P_MSG=() DG_P_FIX=() DG_WARN=() DG_HINT=()
 
 dg_reset() {
@@ -47,7 +47,7 @@ dg_reset() {
   DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
   DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
   DG_SCALER="off" DG_SCALER_AT="" DG_SCALER_RESULT="" DG_SCALER_ACTION=""
-  DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
+  DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
   DG_P_CHECK=() DG_P_MSG=() DG_P_FIX=() DG_WARN=() DG_HINT=()
 }
 
@@ -294,7 +294,7 @@ dg_collect_scaler() {
 # degraded piece is a problem: a receiver that is not serving deliveries
 # leaves a dark VM's wake waiting for the tick interval.
 dg_collect_webhook() {
-  DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
+  DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
   [ -f "$(webhook_plist_path)" ] || return 0
   DG_WEBHOOK=1
   local list hostname="" port=""
@@ -320,6 +320,17 @@ dg_collect_webhook() {
   DG_WEBHOOK_CONFIG="ok"
   DG_WEBHOOK_PORT="$port"
   DG_WEBHOOK_URL="https://${hostname}/webhook"
+  # The secret too: the receiver answers its healthz without it, but every
+  # delivery is refused (503) — webhook status checks it for the same
+  # reason. Presence only; the value is never read here.
+  if [ -s "$(webhook_secret_file)" ]; then
+    DG_WEBHOOK_SECRET="present"
+  else
+    DG_WEBHOOK_SECRET="missing"
+    dg_problem webhook \
+      "the webhook receiver's secret is missing or empty; every delivery is refused" \
+      "re-run 'homefield webhook setup'"
+  fi
   if webhook_receiver_answers "$port"; then
     DG_WEBHOOK_RECEIVER="listening"
   elif webhook_port_free "$port"; then
@@ -598,6 +609,7 @@ dg_render_human() {
           port-held) recv="$(color_wrap 3 "port held by another process") on 127.0.0.1:${DG_WEBHOOK_PORT}" ;;
           *) recv="receiver not checked" ;;
         esac
+        [ "$DG_WEBHOOK_SECRET" = "missing" ] && recv="${recv}; secret missing"
         echo "  - Webhook receiver: agent ${DG_WEBHOOK_AGENT}, ${recv} (${DG_WEBHOOK_URL})"
         ;;
     esac
@@ -717,8 +729,8 @@ dg_render_json() {
       "$(json_str "$DG_SCALER")" "$(json_nstr "$DG_SCALER_AT")" "$(json_nstr "$DG_SCALER_RESULT")" "$(json_nstr "$DG_SCALER_ACTION")"
   fi
   if [ "$DG_WEBHOOK" = 1 ]; then
-    printf '  "webhook": {"agent": %s, "config": %s, "receiver": %s, "port": %s, "url": %s},\n' \
-      "$(json_str "$DG_WEBHOOK_AGENT")" "$(json_str "$DG_WEBHOOK_CONFIG")" "$(json_str "$DG_WEBHOOK_RECEIVER")" \
+    printf '  "webhook": {"agent": %s, "config": %s, "secret": %s, "receiver": %s, "port": %s, "url": %s},\n' \
+      "$(json_str "$DG_WEBHOOK_AGENT")" "$(json_str "$DG_WEBHOOK_CONFIG")" "$(json_nstr "$DG_WEBHOOK_SECRET")" "$(json_str "$DG_WEBHOOK_RECEIVER")" \
       "$(json_nstr "$DG_WEBHOOK_PORT")" "$(json_nstr "$DG_WEBHOOK_URL")"
   fi
   if [ "${HOMEFIELD_DIAGNOSE_SKIP_PREREQS:-}" != 1 ]; then

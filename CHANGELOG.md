@@ -106,8 +106,10 @@ today.
   with the list unknown. `diagnose` now also reports the instance's
   ephemeral mode and its error records (a problem with re-register as the
   fix), the demand scaler's last tick (a failed tick is a hint, not a
-  problem), and the webhook receiver's pieces — agent, config, and whether
-  the receiver answers its healthz — each degraded piece a problem with its
+  problem), and the webhook receiver's pieces — agent, config, secret, and
+  whether the receiver answers its healthz (a missing secret passes the
+  healthz but refuses every delivery, so it is a problem) — each degraded
+  piece a problem with its
   fix, in the human and the `--json` form. `setup`'s isolation summary line
   no longer claims a plain pass when the loopback probe was skipped or the
   VM can reach the Mac's loopback: both flag the line. And the
