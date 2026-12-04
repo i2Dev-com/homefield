@@ -790,6 +790,11 @@ record "no webhook agent: no receiver line" "0/no" "$rc/$(has "$out" 'Webhook re
 echo "a child that dies before it renders:"
 out="$(HOMEFIELD_SOURCE_ONLY=1 "$BASH_BIN" -c '
   . "$1"
+  # The parent collects the prerequisites before it calls the children, and
+  # this source-only subprocess inherits the caller PATH (the suite diag
+  # helper isolates PATH; this one does not): stub the collection so the
+  # regression test cannot run the real host tools.
+  preflight_collect() { PF_NAME=(stub) PF_LEVEL=(ok) PF_MSG=("stubbed"); }
   instance_command() { return 1; }
   diagnose_many "$(printf "homefield\nsecond")" 1
 ' _ "$ROOT/bin/homefield" 2>/dev/null)"
