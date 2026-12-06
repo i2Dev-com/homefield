@@ -452,7 +452,7 @@ def render(payload):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="homefield cost", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="tools/cost.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", action="append", default=[], required=True)
     parser.add_argument("--since")
     parser.add_argument("--until")
@@ -491,10 +491,15 @@ def main(argv=None):
 
     window_days = (last - first).days + 1
     fixture = os.environ.get("HOMEFIELD_COST_FIXTURE", "")
-    runs_by_repo = {
-        repo: report.fetch_repo(repo, first, last, fixture=fixture, die=die)
-        for repo in args.repo
-    }
+    try:
+        runs_by_repo = {
+            repo: report.fetch_repo(repo, first, last, fixture=fixture, die=die)
+            for repo in args.repo
+        }
+    except report.FatalError as exc:
+        # A worker thread's failure arrives as the one FatalError report.main
+        # re-raises; die here keeps the message in cost's voice, not a traceback.
+        die(str(exc))
 
     projected = project_costs(
         runs_by_repo,

@@ -55,6 +55,18 @@ def die(message):
     sys.exit(1)
 
 
+class FatalError(Exception):
+    """A fetch failure in a worker thread. die only kills the thread it runs
+    in (sys.exit is a thread-local exception), and one message per failing
+    worker floods stderr while the remaining queued fetches still run: the
+    workers raise this instead, and the main thread turns the first one into
+    the single die message."""
+
+
+def worker_die(message):
+    raise FatalError(message)
+
+
 def gh_host_arg(die=die):
     """gh's --hostname for HOMEFIELD_GITHUB_HOST, empty for github.com: the
     report must reach the host the runner is registered at, not gh's ambient
@@ -63,7 +75,10 @@ def gh_host_arg(die=die):
     host = os.environ.get("HOMEFIELD_GITHUB_HOST", "").strip()
     if not host:
         return []
-    if not all(c.isalnum() or c in "._-" for c in host):
+    # A hostname starts and ends with a letter or digit and has no '..' (the
+    # rule bin/lib/github.sh's github_host applies): a leading '-' could
+    # reach gh's argv as an option, and '..' is not a hostname.
+    if ".." in host or not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?", host):
         die(f"HOMEFIELD_GITHUB_HOST must be a hostname (letters, digits, '.', '-', '_'), got: {host}")
     return ["--hostname", host]
 
@@ -147,21 +162,30 @@ def fetch_repo(repo, first, last, fixture=None, die=die):
         return gh_lines(
             f"repos/{repo}/actions/runs?per_page=100&created={span}",
             f".workflow_runs[] | {RUN_FIELDS}",
-            die=die,
+            die=worker_die,
         )
 
     def with_jobs(run):
         run["jobs"] = gh_lines(
             f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100&filter=all",
             f".jobs[] | {JOB_FIELDS}",
-            die=die,
+            die=worker_die,
         )
         return run
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        runs = [run for batch in pool.map(runs_of, list(days(first, last))) for run in batch]
-        print(f"{repo}: {len(runs)} runs, fetching jobs...", file=sys.stderr)
-        return list(pool.map(with_jobs, runs))
+        try:
+            # Submitted one by one, so a failure can cancel the fetches that
+            # have not started yet: pool.map would keep every queued day
+            # running behind the first failure.
+            day_futures = [pool.submit(runs_of, day) for day in days(first, last)]
+            runs = [run for f in day_futures for run in f.result()]
+            print(f"{repo}: {len(runs)} runs, fetching jobs...", file=sys.stderr)
+            return list(pool.map(with_jobs, runs))
+        except FatalError as exc:
+            for f in day_futures:
+                f.cancel()
+            raise
 
 
 def parse_time(value):
@@ -397,7 +421,10 @@ def main(argv=None):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
             die(f"--repo must be <owner>/<repo>, got: {repo}")
 
-    runs_by_repo = {repo: fetch_repo(repo, first, last) for repo in args.repo}
+    try:
+        runs_by_repo = {repo: fetch_repo(repo, first, last) for repo in args.repo}
+    except FatalError as exc:
+        die(str(exc))
     rows, prs = aggregate(runs_by_repo, label)
     data = as_data(rows, prs)
     if args.json:

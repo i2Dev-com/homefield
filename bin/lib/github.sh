@@ -29,7 +29,7 @@ github_host() {
     return 0
   fi
   if [ -n "${HOMEFIELD_GITHUB_HOST:-}" ]; then
-    [[ "$HOMEFIELD_GITHUB_HOST" =~ ^[A-Za-z0-9_.-]+$ ]] ||
+    host_hostname_ok "$HOMEFIELD_GITHUB_HOST" ||
       die "HOMEFIELD_GITHUB_HOST must be a hostname (letters, digits, '.', '-', '_'), got: $HOMEFIELD_GITHUB_HOST"
     printf '%s' "$HOMEFIELD_GITHUB_HOST"
     return 0
@@ -341,6 +341,14 @@ ACCOUNT_FORCE=""
 # What check_scope_owner decided: "personal", "org", or "" when it could not
 # tell (a repository URL whose owner could not be looked up).
 ACCOUNT_MODE=""
+
+# host_hostname_ok <host>: whether <host> is a bare hostname a gh --hostname
+# or a curl URL can take: it starts and ends with a letter or digit and has
+# no '..' — a leading '-' would reach a command line as an option, and '..'
+# is not a hostname.
+host_hostname_ok() {
+  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$ && "$1" != *..* ]]
+}
 
 # owner_type <owner> <host>: prints GitHub's type for the account (User or
 # Organization) on <host>, or nothing when it cannot be told.

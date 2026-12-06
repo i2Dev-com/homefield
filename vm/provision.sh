@@ -557,7 +557,7 @@ runner_setting() {
     "$RUNNER_HOME/.runner" "$@"
 }
 registered_url() { runner_setting gitHubUrl; }
-job_running() { pgrep -f Runner.Worker >/dev/null; }
+job_running() { pgrep -f "[R]unner.Worker" >/dev/null; }
 svc_unit=""
 if [ -f "$RUNNER_HOME/.service" ]; then
   svc_unit="$(cat "$RUNNER_HOME/.service")"
@@ -863,7 +863,7 @@ if [ "$prepare" != 1 ]; then
       --url "$RUNNER_URL" \
       --name "$RUNNER_NAME" \
       --labels "$RUNNER_LABELS" \
-      "${group_args[@]}" \
+      ${group_args[@]+"${group_args[@]}"} \
       ${local_ephemeral_args[@]+"${local_ephemeral_args[@]}"} \
       --work _work
     if [ "$RUNNER_EPHEMERAL" = "1" ]; then
@@ -946,7 +946,11 @@ if [ "$prepare" != 1 ]; then
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     systemctl restart "$svc_unit"
     ready=0
-    for _ in $(seq 1 60); do
+    # The counter is its own name, not `_`: `_` is bash's last-argument
+    # variable, and every command in the body resets it, so an arithmetic
+    # `for ((_; _ < 60; _++))` would never end (the seq spawn this replaced
+    # was the audit bug; the rename is what makes the arithmetic form safe).
+    for ((wait_i = 0; wait_i < 60; wait_i++)); do
       if journalctl -u "$svc_unit" --since "$since" --no-pager 2>/dev/null | grep -q "Listening for Jobs"; then
         ready=1
         break

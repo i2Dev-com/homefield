@@ -68,6 +68,15 @@ RUNNER_HOME="/opt/actions-runner"
 # connect can take ~75 s on macOS. Tests drive it low through the env.
 GH_TIMEOUT="${HOMEFIELD_GH_TIMEOUT:-15}"
 case "$GH_TIMEOUT" in ''|*[!0-9]*) GH_TIMEOUT=15 ;; esac
+# HOMEFIELD_GITHUB_HOST is a bare hostname wherever it is read (github_host,
+# tools/*.py), and it is read inside `$(github_host ...)` — where bash 3.2
+# turns set -e off, so a die there ends only the substitution and a caller
+# without `|| exit 1` would carry on with an empty host. Checking it once
+# here ends the command before anything reads it, so no caller has to guard
+# the substitution.
+if [ -n "${HOMEFIELD_GITHUB_HOST:-}" ] && ! host_hostname_ok "$HOMEFIELD_GITHUB_HOST"; then
+  die "HOMEFIELD_GITHUB_HOST must be a hostname (letters, digits, '.', '-', '_'), got: $HOMEFIELD_GITHUB_HOST"
+fi
 
 
 # ── Usage ───────────────────────────────────────────────────────────────────

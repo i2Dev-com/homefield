@@ -644,6 +644,8 @@ run_fn -- cmd_adopt --repo 'a/b;c'
 record "shell characters in the name: refused" "nonzero" "$(nonzero "$rc")"
 run_fn -- cmd_adopt --repo acme/app --jobs 'ci.yml'
 record "--jobs without a job id: refused" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" 'ci.yml:lint')"
+run_fn -- cmd_adopt --repo acme/app --jobs '*'
+record "--jobs: a glob entry is refused as typed, not expanded against the working directory" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" 'got: *')"
 run_fn -- cmd_adopt --repo acme/app --label 'a b'
 record "a bad label: refused" "nonzero/yes/0" "$(nonzero "$rc")/$(has "$out" '--label must be one label')/$(called gh)"
 run_fn -- cmd_adopt --repo acme/app --label linux
@@ -883,6 +885,20 @@ record "two guards, one on arch x64: not ready, with the arch refusal" "nonzero/
   "$(nonzero "$rc")/$(has "$out" 'uses arch x64, but adopt sets up an arm64 VM')/$(called 'variable set')"
 record "...the arm64 guard's routed jobs are the ones advised" "yes/no" \
   "$(has "$out" '            ci.yml:test')/$(has "$out" '            ci.yml:lint')"
+
+# Two guards routing the same jobs (both --list calls return the same list):
+# each job is listed once, with real newlines between the entries. $'\n'
+# inside the old double quotes was the literal text $'\n', so entries piled
+# up with that text between them and the same job was added once per guard.
+mkdir -p "$work/wf-sameguard"
+{ header; emit_job lint "$expr" "$(guard ci.yml:lint)"; emit_job test "$expr" "$(guard ci.yml:lint)"; } >"$work/wf-sameguard/ci.yml"
+routed="$("$BASH" -c 'HOMEFIELD_SOURCE_ONLY=1
+. "$1"; shift
+ADOPT_ROUTED=""
+adopt_routing_routed "$1" --label homefield-ci --events pull_request --dependabot hosted --fallback ubuntu-latest --arch arm64 --mode guards
+adopt_routing_routed "$1" --label homefield-ci --events pull_request --dependabot hosted --fallback ubuntu-latest --arch arm64 --mode guards
+printf "%s" "$ADOPT_ROUTED"' _ "$ROOT/bin/homefield" "$work/wf-sameguard" 2>&1 </dev/null)"
+record "two guards routing the same jobs: each job listed once, newline-separated" "$(printf 'ci.yml:lint\nci.yml:test')" "$routed"
 
 # ── Group access waits for the routing ─────────────────────────────────────
 echo "group access order"
@@ -1384,6 +1400,7 @@ record "keys that carry runner.arch: not reported" "yes/no" "$(has "$out" 'cache
 # ── tools/adopt.py on its own ──────────────────────────────────────────────
 echo "tools/adopt.py"
 shapes="$work/shapes"
+shapes_run="$work/shapes-run"
 mkdir -p "$shapes"
 cat >"$shapes/a.yml" <<'EOF'
 on: pull_request
@@ -1519,6 +1536,22 @@ rm -f "$shapes/a.yml" "$shapes/b.yaml" "$shapes/c.yml"
 got="$(python3 -I "$ROOT/tools/adopt.py" cache-keys "$shapes")"
 want="$(printf 'e.yml:4: %s-a\ne.yml:11: "%s-c"\ne.yml:13: %s-d' "$os_key" "$os_key" "$os_key")"
 record "cache-keys: key and restore-keys with runner.os only, not comments or other keys" "$want" "$got"
+mkdir -p "$shapes_run"
+cat >"$shapes_run/f.yml" <<'EOF'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          key: ${{ runner.os }}-in-a-script
+          echo "cache key: ${{ runner.os }}"
+      - uses: actions/cache@v5
+        with:
+          key: ${{ runner.os }}-real
+EOF
+got="$(python3 -I "$ROOT/tools/adopt.py" cache-keys "$shapes_run")"
+want="$(printf 'f.yml:10: %s-real' "$os_key")"
+record "cache-keys: a key: line inside a run: script is script text, not a cache key" "$want" "$got"
 record "guard-snippet: placeholder, and a label only when it is not the default" "yes/yes/no" \
   "$(has "$(python3 -I "$ROOT/tools/adopt.py" guard-snippet --label acme-ci)" '          label: acme-ci')/$(has "$(python3 -I "$ROOT/tools/adopt.py" guard-snippet)" 'ci.yml:<job-id>')/$(has "$(python3 -I "$ROOT/tools/adopt.py" guard-snippet)" 'label:')"
 snippet="$(python3 -I "$ROOT/tools/adopt.py" guard-snippet --events 'schedule, push' --dependabot local --fallback ubuntu-24.04-arm)"

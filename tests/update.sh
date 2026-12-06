@@ -92,6 +92,15 @@ while [ $# -gt 0 ]; do
 done
 case "$url" in
   *"/tags"*)
+    if [ -n "${STUB_TAGS_PAGES:-}" ]; then
+      # One page per call, in order: the pages file separates the pages with
+      # a form feed, and the counter file proves how many pages were fetched.
+      n="$(cat "${UPD_CALL_LOG:?}.tags-page" 2>/dev/null || echo 0)"
+      n=$((n + 1))
+      printf '%s\n' "$n" >"${UPD_CALL_LOG:?}.tags-page"
+      awk -v n="$n" 'BEGIN { RS = "\f" } NR == n' "$STUB_TAGS_PAGES"
+      exit "${STUB_CURL_RC:-0}"
+    fi
     printf '%s\n' "${STUB_TAGS_JSON:-[]}"
     exit "${STUB_CURL_RC:-0}"
     ;;
@@ -164,6 +173,7 @@ run_update() {
     HOMEFIELD_NOW_EPOCH="${HOMEFIELD_NOW_EPOCH:-}" \
     UPDATE_HOLD_FILE="${UPDATE_HOLD_FILE:-}" \
     STUB_TAGS_JSON="${STUB_TAGS_JSON:-}" \
+    STUB_TAGS_PAGES="${STUB_TAGS_PAGES:-}" \
     STUB_COMMIT_SHA="${STUB_COMMIT_SHA:-}" \
     STUB_CURL_RC="${STUB_CURL_RC:-0}" \
     STUB_TARBALL="${STUB_TARBALL:-}" \
@@ -203,6 +213,30 @@ printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/to
 STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.6.0"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
 out="$(run_update --check)"; rc=$?
 record "--check minor available: exits 0 and mentions --allow-minor" "0/yes" "$rc/$(has "$out" "--allow-minor")"
+
+# 4b. A tag list longer than one page (100 a page): the newest tag sits on
+# page 2, and a check that reads only page 1 would call the tool up to date.
+setup_env check_tags_page2
+printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+pages="$CASE_DIR/tags-pages"
+{
+  printf '[\n'
+  i=1
+  while [ "$i" -le 100 ]; do
+    printf '  {\n    "name": "v0.4.%s"\n  }' "$i"
+    [ "$i" -lt 100 ] && printf ','
+    printf '\n'
+    i=$((i + 1))
+  done
+  printf ']\n'
+  printf '\f[\n  {\n    "name": "v9.9.9"\n  }\n]\n'
+} >"$pages"
+STUB_TAGS_PAGES="$pages"
+out="$(run_update --check)"; rc=$?
+record "--check with a second tag page: the newest tag is found" "0/yes" \
+  "$rc/$(has "$out" "pass --allow-minor to apply v9.9.9")"
+record "...and the second page was fetched" "2" "$(cat "$CASE_DIR/calls.log.tags-page")"
+unset STUB_TAGS_PAGES
 
 # 5. Refuses minor bump without --allow-minor
 setup_env refuse_minor

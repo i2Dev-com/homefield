@@ -607,13 +607,16 @@ def cache_keys(directory):
     """Cache `key:` and `restore-keys:` text with runner.os and no runner.arch.
     A text heuristic: it does not know which action the key belongs to, only
     that a key built from the OS alone is shared between the hosted x86-64
-    runners and the arm64 VM. Block scalars (restore-keys: |) are followed."""
+    runners and the arm64 VM. Block scalars (restore-keys: |) are followed.
+    Lines inside a `run: |` script are script text, not a cache step's
+    option, and are skipped (the same rule setup_plan reads by)."""
     hits = []
     for name in workflow_files(directory):
         lines = read_lines(os.path.join(directory, name))
+        scripts = run_script_lines(lines)
         i = 0
         while i < len(lines):
-            m = CACHE_KEY.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
+            m = CACHE_KEY.match(lines[i]) if i not in scripts and not lines[i].lstrip().startswith("#") else None
             if not m:
                 i += 1
                 continue
@@ -1098,11 +1101,12 @@ def mint_jwt(app_id: int, key_pem: bytes) -> str:
     payload_b64 = b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
 
-    with tempfile.NamedTemporaryFile(mode="wb", prefix="hf-appkey-", delete=False) as tf:
-        tf_name = tf.name
-        tf.write(key_pem)
-
+    tf_name = None
     try:
+        with tempfile.NamedTemporaryFile(mode="wb", prefix="hf-appkey-", delete=False) as tf:
+            tf_name = tf.name
+            tf.write(key_pem)
+
         os.chmod(tf_name, 0o600)
         proc = subprocess.run(
             ["openssl", "dgst", "-sha256", "-sign", tf_name],
@@ -1116,10 +1120,13 @@ def mint_jwt(app_id: int, key_pem: bytes) -> str:
         sig_b64 = b64url_encode(proc.stdout)
         return f"{header_b64}.{payload_b64}.{sig_b64}"
     finally:
-        try:
-            os.remove(tf_name)
-        except OSError:
-            pass
+        # The write can fail after the file exists (delete=False): the finally
+        # is entered before the with, so a failed write is cleaned up too.
+        if tf_name is not None:
+            try:
+                os.remove(tf_name)
+            except OSError:
+                pass
 
 
 def default_api_url() -> str:
@@ -1130,7 +1137,14 @@ def default_api_url() -> str:
     github_host applies (no scheme, no path). GITHUB_API_URL, when set,
     overrides this entirely (it always has)."""
     host = os.environ.get("HOMEFIELD_GITHUB_HOST", "github.com").strip()
-    if not host or not all(c.isalnum() or c in "._-" for c in host):
+    # A hostname starts and ends with a letter or digit and has no '..': the
+    # same rule bin/lib/github.sh's github_host applies. A leading '-' could
+    # reach a command line as an option, and '..' is not a hostname.
+    if (
+        not host
+        or ".." in host
+        or not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?", host)
+    ):
         raise SystemExit(
             f"adopt.py: HOMEFIELD_GITHUB_HOST must be a hostname (letters, digits, '.', '-', '_'), got: {os.environ.get('HOMEFIELD_GITHUB_HOST', '')}"
         )

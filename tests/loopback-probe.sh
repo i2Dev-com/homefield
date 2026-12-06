@@ -264,6 +264,17 @@ run_probe PROBE_GUEST_FAIL=1 --
 record "the guest cannot be asked: no clear answer, never read as closed" "0/yes/no" \
   "$rc/$(has "$out" 'no clear answer from VM homefield (answer: none)')/$(has "$out" 'probe: closed')"
 
+# The probe's INT/TERM trap must not cost the caller its own traps, and its
+# handler must remove the probe's temp files: run loopback_listen with the
+# caller's INT trap set, let it fail (nothing answers), and check the trap
+# is back.
+# The probe's INT/TERM trap must not cost the caller its own traps: run
+# loopback_listen with the caller's INT trap set, let it fail (nothing
+# answers), and check the trap is back.
+run_probe NC_BIND_FAIL=1 CALLER_TRAP=1 -- eval 'trap "echo caller-int-trap" INT; loopback_listen >/dev/null 2>&1 || true; printf "%s\n" "$(trap -p INT)"; exit 0'
+record "after a failed probe, the caller's own INT trap is back" "yes/no" \
+  "$(has "$out" 'caller-int-trap')/$(has "$out" 'loopback_probe_interrupt')"
+
 run_probe PROBE_ANSWER='can of beans' --
 record "a garbled answer: no clear answer, quoting it" "0/yes" \
   "$rc/$(has "$out" 'no clear answer from VM homefield (answer: can of beans)')"

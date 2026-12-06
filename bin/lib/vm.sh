@@ -62,17 +62,11 @@ vm_status_of() {
 }
 
 # vm_status: this instance's status, for the commands that act on "no VM":
-# create one, or report that there is none. A Lima that could not be asked
-# ends the command (install would otherwise register a runner group and
-# then fail to create a VM that exists). Not a $(...), so die ends the command.
+# create one, or report that there is none.
 VM_STATUS=""
 
 vm_status() {
   vm_status_of "$INSTANCE"
-}
-
-vm_lookup() {
-  VM_STATUS="$(vm_status)" || die "could not ask Lima about VM ${INSTANCE} (limactl list failed, or lists it without a status); stopping here"
 }
 
 # The line every HomeField VM's stored Lima config starts with: lima.yaml is
@@ -350,15 +344,27 @@ lima_at_least() {
 }
 
 # loopback_cleanup <listener> <tokenfile> <errfile>: kill and reap the probe's
-# listener, drop its temp files, and clear the INT/TERM trap the probe armed.
-# The reap is what makes the listener's leftover stderr final (a killed child
-# is still kill -0-able as a zombie until waited on).
+# listener, drop its temp files, and put the caller's INT/TERM traps back
+# (loopback_listen saved them: a plain `trap -` would leave the caller's
+# handlers gone too). The reap is what makes the listener's leftover stderr
+# final (a killed child is still kill -0-able as a zombie until waited on).
 loopback_cleanup() {
   kill "$1" 2>/dev/null || true
   wait "$1" 2>/dev/null || true
   [ -n "$2" ] && rm -f "$2"
   [ -n "$3" ] && rm -f "$3"
-  trap - INT TERM
+  if [ -n "${LB_SAVED_INT_TRAP:-}" ]; then eval "$LB_SAVED_INT_TRAP"; else trap - INT; fi
+  if [ -n "${LB_SAVED_TERM_TRAP:-}" ]; then eval "$LB_SAVED_TERM_TRAP"; else trap - TERM; fi
+}
+
+# loopback_probe_interrupt <status>: the probe's INT/TERM handler: kill the
+# listener, remove the probe's temp files (a Ctrl-C must not orphan either),
+# and exit with the signal's own status (130 for INT, 143 for TERM).
+loopback_probe_interrupt() {
+  kill "${LB_LISTENER:-}" 2>/dev/null || true
+  [ -n "${LB_TOKENFILE:-}" ] && rm -f "$LB_TOKENFILE"
+  [ -n "${LB_ERRFILE:-}" ] && rm -f "$LB_ERRFILE"
+  exit "$1"
 }
 
 # Result of the most recent verify_loopback run: "verified", "open", "skipped",
@@ -481,9 +487,13 @@ loopback_listen() {
   LB_LISTENER=$!
   LB_PORT="$port"
   # A Ctrl-C (or a TERM) during the ~5 s probe would orphan the listener:
-  # the handler kills it and the probe dies with the signal. Cleared on
-  # every path below that gets here on its own.
-  trap 'kill "$LB_LISTENER" 2>/dev/null; exit 130' INT TERM
+  # the handler kills it, removes the probe's temp files, and dies with the
+  # signal (130 for INT, 143 for TERM). The caller's own traps are saved and
+  # loopback_cleanup puts them back; until then the probe's handler stands.
+  LB_SAVED_INT_TRAP="$(trap -p INT)"
+  LB_SAVED_TERM_TRAP="$(trap -p TERM)"
+  trap 'loopback_probe_interrupt 130' INT
+  trap 'loopback_probe_interrupt 143' TERM
   # The guest's answer means nothing until the token comes back locally:
   # the bind is asynchronous (retry a moment), and an answer that is not the
   # token is some service that already held the port — attribution is lost
