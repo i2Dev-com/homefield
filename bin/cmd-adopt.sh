@@ -1439,8 +1439,13 @@ cmd_adopt() {
   fi
   # The herestring cannot glob: an unquoted for-list would expand a --jobs
   # entry like '*' against the working directory before the validation below
-  # could refuse it.
+  # could refuse it. The entries are trimmed of surrounding whitespace: the
+  # parsers downstream (tools/adopt.py) split on whitespace and commas both,
+  # so "ci.yml:lint, ci.yml:test" was valid before and stays valid — only
+  # the glob expansion is gone.
   while IFS= read -r entry; do
+    entry="${entry#"${entry%%[![:space:]]*}"}"
+    entry="${entry%"${entry##*[![:space:]]}"}"
     [ -n "$entry" ] || continue
     [[ "$entry" =~ ^[A-Za-z0-9._-]+\.ya?ml:[A-Za-z0-9_-]+$ ]] || die "adopt: --jobs entries are <workflow-file>:<job-id>, such as ci.yml:lint; got: $entry"
   done <<EOF

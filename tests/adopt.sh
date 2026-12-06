@@ -646,6 +646,8 @@ run_fn -- cmd_adopt --repo acme/app --jobs 'ci.yml'
 record "--jobs without a job id: refused" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" 'ci.yml:lint')"
 run_fn -- cmd_adopt --repo acme/app --jobs '*'
 record "--jobs: a glob entry is refused as typed, not expanded against the working directory" "nonzero/yes" "$(nonzero "$rc")/$(has "$out" 'got: *')"
+run_fn -- cmd_adopt --repo acme/app --jobs 'ci.yml:lint, ci.yml:test'
+record "--jobs: whitespace after the comma is still valid (the parsers split on both)" "nonzero/no" "$(nonzero "$rc")/$(has "$out" 'got:  ci.yml')"
 run_fn -- cmd_adopt --repo acme/app --label 'a b'
 record "a bad label: refused" "nonzero/yes/0" "$(nonzero "$rc")/$(has "$out" '--label must be one label')/$(called gh)"
 run_fn -- cmd_adopt --repo acme/app --label linux
