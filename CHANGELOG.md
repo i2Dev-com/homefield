@@ -14,8 +14,10 @@ fail, such as a new guard in the routing expression, bumps the minor version
 Fixes the demand scaler's spare creation and tick bookkeeping (#332), the
 route watcher's wake, which gave up on a runner that was slow to come
 online and left the flipped repositories hosted until the next start
-(#342), and six reporting defects `status`, `setup` and `diagnose` carried
-(#333). Every change is compatible: the scaler creates spares it previously
+(#342), six reporting defects `status`, `setup` and `diagnose` carried
+(#333), and twelve audit bugs across the tool, `adopt`, `prefetch`,
+`provision.sh` and the Python helpers (#334). Every change is compatible:
+the scaler creates spares it previously
 refused for good primaries (hooks the recorded presets explain), skips
 runner names it previously died on, and stops making API calls it cannot
 act on — no guard, default or refusal changes for workflows that pass
@@ -117,6 +119,49 @@ today.
   request — the template's `cpus`/`memory` when `--cpus`/`--memory` were
   not given, instead of empty placeholders. Every change is compatible:
   `--json` gains optional keys, and the human forms only say more.
+
+- Fixed: twelve audit bugs (#334), each found by reading the code with the
+  tests that pin the fixed behavior added alongside.
+  `adopt --jobs` no longer glob-expands a `--jobs` entry against the working
+  directory before its validation could refuse one (a `--jobs '*'` listed
+  files instead of dying with the usage message), and `adopt`'s routed-guard
+  list keeps real newlines — the dedup matched literal `$'\n'` text, so the
+  same workflow could be listed twice. `adopt.py cache-keys` skips
+  `key:` lines inside a `run: |` script, which are script text, not a
+  cache step's option; `mint_jwt` removes the App key file even when the
+  write to it failed (the `finally` is now entered after the file exists,
+  not only after the `with` closes). `HOMEFIELD_GITHUB_HOST` is validated
+  once, before any command runs, and the same rule — starts and ends with
+  a letter or digit, no `..` — is what `github_host`, `adopt.py` and
+  `report.py` all apply: a leading `-` could reach a command line as an
+  option and `..` is not a hostname, and the old per-read checks ran inside
+  `$(...)` where bash 3.2 turns `set -e` off, so an unguarded caller could
+  carry on with an empty host. The image pre-fetch cleans up its lock and
+  the partial download when an interrupt lands during the download (the
+  fetch runs in a subshell whose INT/TERM/HUP trap does the cleanup and
+  dies with the signal, and the status is taken with `|| rc=$?` because an
+  `if ! ( ... )` reads a signal-trap exit as 0 under `set -e`), steals a
+  stale lock by atomic rename so two waiters cannot both rm and re-mkdir
+  over each other, and names `brew upgrade lima` as the Lima floor's fix
+  command. `vm_lookup`'s duplicate definition is gone (the kept copy moved
+  its comment), the loopback probe saves the caller's INT/TERM traps and
+  `loopback_cleanup` restores them instead of clearing both, and the
+  probe's own handler removes the token and error files it would otherwise
+  orphan. `provision.sh`'s runner-config `--group` expansion no longer
+  fails under `set -u` when no group was given, `job_running` no longer
+  matches its own `pgrep` process, and the service-ready wait counts in
+  bash arithmetic instead of spawning `seq` — with a counter of its own,
+  because `_` is bash's last-argument variable and the loop body's
+  commands reset it, so an arithmetic `for ((_; _ < 60; _++))` would
+  never end. `version`'s public tag lookup
+  and `update`'s gh fallback follow the tag list's pagination (100 tags a
+  page), so a repository with more tags than one page can still see its
+  newest release. `report`'s worker threads raise one failure instead of
+  dying per thread (a thread-local `sys.exit` only kills the thread, and
+  one message per failing worker floods stderr while the queued fetches
+  still run), the main thread turns the first into the single die message,
+  and `cost` renders it in its own voice; `cost`'s usage line names
+  `tools/cost.py`, which is how it is run. Every change is compatible.
 
 ## v0.6.1 (2026-12-01)
 

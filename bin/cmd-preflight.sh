@@ -11,7 +11,7 @@
 # gh missing is a failure to fix, gh logged out is a failure too, and a token
 # without admin:org only warns (an organization URL is what needs that scope,
 # a repository URL is registered with repo; `gh auth refresh -s admin:org`).
-# gh >= 2.32 is the version floor: `gh auth status --json hosts` (the account
+# gh >= 2.81 is the version floor: `gh auth status --json hosts` (the account
 # check below, via gh_active_account) and `gh api --jq` (the registration
 # token) need it; an older gh fails here with the upgrade command, not
 # mid-setup with an opaque API error.
@@ -40,8 +40,8 @@ preflight_collect() {
     pf_add lima fail "Lima not found: run 'brew install lima'"
   else
     lima_major_minor
-    if [ -z "$LIMA_MAJOR" ] || ! { [ "$LIMA_MAJOR" -gt 2 ] || { [ "$LIMA_MAJOR" -eq 2 ] && [ "$LIMA_MINOR" -ge 3 ]; }; }; then
-      pf_add lima fail "Lima >= 2.3 required, found ${LIMA_VERSION:-unknown}: run 'brew install lima'"
+    if ! lima_at_least 2 3; then
+      pf_add lima fail "Lima >= 2.3 required, found ${LIMA_VERSION:-unknown}: run 'brew upgrade lima'"
     else
       pf_add lima ok "Lima $LIMA_VERSION"
     fi
@@ -251,11 +251,20 @@ preflight_resolve_image() {
 # preflight_image: check Lima's download cache for vm/lima.yaml's pinned image
 # and pre-fetch (digest-verified) when absent or stale. Failures warn rather than
 # failing preflight: `install` will fetch via Lima as before.
+# pf_prefetch_lock_steal <cache_dir> <lock_dir>: move a stale lock aside and
+# delete it, so two waiters cannot both rm and re-mkdir over each other (the
+# rename is atomic: the loser's mv fails and it retries the mkdir).
+pf_prefetch_lock_steal() {
+  local trash="$1/.prefetch.stale.$$.$RANDOM"
+  mv "$2" "$trash" 2>/dev/null || true
+  rm -rf "$trash"
+}
+
 preflight_image() {
   local resolved url digest_hex url_hash cache_root cache_dir cached_sha part_sha name
   local lock_dir lock_pid owner_pid pid_tmp attempts=0 missing_pid=0
   local max_attempts="${HOMEFIELD_PREFETCH_LOCK_TRIES:-300}"
-  local max_missing="${HOMEFIELD_PREFETCH_MISSING_PID_TRIES:-50}" part_file
+  local max_missing="${HOMEFIELD_PREFETCH_MISSING_PID_TRIES:-50}" part_file=""
   if ! resolved="$(preflight_resolve_image)" || [ -z "$resolved" ]; then
     pf_line warn "VM image pre-fetch skipped (could not resolve Lima image template); install will download it"
     return 0
@@ -281,6 +290,10 @@ preflight_image() {
     return 0
   fi
 
+  # A stale lock (a dead or pid-less owner) is stolen by atomic rename, not
+  # rm -rf: two waiters could rm and re-mkdir over each other and both
+  # believe they hold the lock. mv renames once; the loser's mv fails and it
+  # retries the mkdir.
   lock_dir="$cache_dir/.prefetch.lock"
   pid_tmp="$cache_dir/.pid.$$"
   printf '%s\n' "$$" >"$pid_tmp" 2>/dev/null || true
@@ -294,18 +307,18 @@ preflight_image() {
         missing_pid=0
         case "$lock_pid" in
           *[!0-9]*)
-            rm -rf "$lock_dir"
+            pf_prefetch_lock_steal "$cache_dir" "$lock_dir"
             continue
             ;;
         esac
         if ! kill -0 "$lock_pid" 2>/dev/null; then
-          rm -rf "$lock_dir"
+          pf_prefetch_lock_steal "$cache_dir" "$lock_dir"
           continue
         fi
       else
         missing_pid=$((missing_pid + 1))
         if [ "$missing_pid" -ge "$max_missing" ]; then
-          rm -rf "$lock_dir"
+          pf_prefetch_lock_steal "$cache_dir" "$lock_dir"
           missing_pid=0
           continue
         fi
@@ -353,31 +366,44 @@ preflight_image() {
   fi
   part_file="$cache_dir/data.part.$$"
   rm -f "$part_file" "$cache_dir/data.part"
-  if ! curl -fSL -o "$part_file" "$url" 2>/dev/null; then
-    rm -f "$part_file"
+  # The fetch runs in a subshell so its INT/TERM/HUP trap can clean up the
+  # lock and the partial download and die with the signal: the trap (and the
+  # caller's own traps) never reach preflight_image's caller. `$$` is still
+  # the outer script's pid, so the lock's pid file names its owner. The
+  # status is taken with `|| rc=$?`: an `if ! ( ... )` reads the subshell's
+  # status as 0 under set -e, and an interrupt's 130 would be lost. rc is
+  # cmd_preflight's caller's, so the fetch's status lands in fetch_rc.
+  local fetch_rc=0
+  (
+    trap 'rm -f "$part_file"; rm -rf "$lock_dir"; exit 130' INT TERM HUP
+    if ! curl -fSL -o "$part_file" "$url" 2>/dev/null; then
+      rm -f "$part_file"
+      rm -rf "$lock_dir"
+      pf_line warn "VM image pre-fetch failed (download failed); install will download it"
+      exit 0
+    fi
+    part_sha="$(pf_sha256_file "$part_file")" || part_sha=""
+    if [ "$part_sha" != "$digest_hex" ]; then
+      rm -f "$part_file" "$cache_dir/data"
+      rm -rf "$lock_dir"
+      pf_line warn "VM image pre-fetch failed (sha256 mismatch); install will download it"
+      exit 0
+    fi
+    if ! { printf '%s' "$url" >"$cache_dir/url" &&
+      printf 'sha256:%s' "$digest_hex" >"$cache_dir/sha256.digest" &&
+      printf 'application/octet-stream' >"$cache_dir/type" &&
+      mv -f "$part_file" "$cache_dir/data"; }; then
+      rm -f "$part_file" "$cache_dir/data"
+      rm -rf "$lock_dir"
+      pf_line warn "VM image pre-fetch failed (could not write cache); install will download it"
+      exit 0
+    fi
     rm -rf "$lock_dir"
-    pf_line warn "VM image pre-fetch failed (download failed); install will download it"
-    return 0
-  fi
-  part_sha="$(pf_sha256_file "$part_file")" || part_sha=""
-  if [ "$part_sha" != "$digest_hex" ]; then
-    rm -f "$part_file" "$cache_dir/data"
-    rm -rf "$lock_dir"
-    pf_line warn "VM image pre-fetch failed (sha256 mismatch); install will download it"
-    return 0
-  fi
-  if ! { printf '%s' "$url" >"$cache_dir/url" &&
-    printf 'sha256:%s' "$digest_hex" >"$cache_dir/sha256.digest" &&
-    printf 'application/octet-stream' >"$cache_dir/type" &&
-    mv -f "$part_file" "$cache_dir/data"; }; then
-    rm -f "$part_file" "$cache_dir/data"
-    rm -rf "$lock_dir"
-    pf_line warn "VM image pre-fetch failed (could not write cache); install will download it"
-    return 0
-  fi
-  rm -rf "$lock_dir"
-  pf_line ok "VM image pre-fetched (${name}, sha256:${digest_hex:0:12})"
-  return 0
+    pf_line ok "VM image pre-fetched (${name}, sha256:${digest_hex:0:12})"
+    exit 0
+  ) || fetch_rc=$?
+  # Non-zero is only the signal traps' exit, and the command is dying anyway.
+  return "$fetch_rc"
 }
 
 # cmd_preflight [--prefetch|--no-prefetch]: preflight_collect's checks, one

@@ -70,4 +70,18 @@ record "unknown command: the short overview" "nonzero/yes" "$(nonzero "$rc")/$(h
 out="$(env -i HOME="$HOME" PATH="$PATH" "$HF" -h 2>&1 </dev/null)"; rc=$?
 record "-h: the short overview, exit 0" "0/yes" "$rc/$(has "$out" 'Usage: bin/homefield')"
 
+# HOMEFIELD_GITHUB_HOST is a bare hostname wherever it is read (github_host,
+# tools/*.py), and it is read inside `$(github_host ...)` — where bash 3.2
+# turns set -e off, so a die there ends only the substitution and a caller
+# without `|| exit 1` would carry on with an empty host. bin/homefield checks
+# it once, before any command runs, so a bad value cannot slip past.
+out="$(env -i HOME="$HOME" PATH="$PATH" HOMEFIELD_GITHUB_HOST=-acme.github.com "$HF" --help 2>&1 </dev/null)"; rc=$?
+record "a HOMEFIELD_GITHUB_HOST with a leading '-': refused before any command" "nonzero/yes/no" \
+  "$(nonzero "$rc")/$(has "$out" 'HOMEFIELD_GITHUB_HOST must be a hostname')/$(has "$out" 'Usage: bin/homefield')"
+out="$(env -i HOME="$HOME" PATH="$PATH" HOMEFIELD_GITHUB_HOST='acme..ghe.com' "$HF" --help 2>&1 </dev/null)"; rc=$?
+record "a HOMEFIELD_GITHUB_HOST with '..': refused before any command" "nonzero/yes/no" \
+  "$(nonzero "$rc")/$(has "$out" 'HOMEFIELD_GITHUB_HOST must be a hostname')/$(has "$out" 'Usage: bin/homefield')"
+out="$(env -i HOME="$HOME" PATH="$PATH" HOMEFIELD_GITHUB_HOST='acme.ghe.com' "$HF" --help 2>&1 </dev/null)"; rc=$?
+record "a valid HOMEFIELD_GITHUB_HOST: --help still exits 0" "0" "$rc"
+
 summary

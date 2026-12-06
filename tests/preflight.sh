@@ -144,6 +144,7 @@ EOF
 #!/bin/sh
 [ -n "${CURL_CALLS:-}" ] && echo "$*" >>"$CURL_CALLS"
 [ -n "${CURL_STARTED_FILE:-}" ] && : >"$CURL_STARTED_FILE"
+[ -n "${CURL_INT_PARENT:-}" ] && kill -INT "$PPID" 2>/dev/null
 [ -n "${CURL_SLEEP:-}" ] && /bin/sleep "$CURL_SLEEP"
 if [ "${CURL_FAIL:-}" = "1" ]; then
   echo "curl: download error" >&2
@@ -646,6 +647,26 @@ case_prefetch_failures_warn_only() {
 }
 
 # shellcheck disable=SC2016
+case_prefetch_interrupt_cleans_up() {
+  local d="$work/pf-int" tpl="$work/pf-int.yaml" cache="$work/pf-int-cache" calls="$work/pf-int-curl"
+  stub_dir "$d" limactl gh python3 brew uname sw_vers awk dirname mkdir rm mv curl
+  write_tpl "$tpl"
+  : >"$calls"
+  # The stub curl signals its own parent (the subshell whose trap guards the
+  # fetch) before it writes the partial download: a background job cannot be
+  # signalled from outside, async commands start with SIGINT ignored.
+  pf_out="$(env PATH="$d" HOMEFIELD_SOURCE_ONLY=1 LIMA_TPL_PATH="$tpl" HOMEFIELD_LIMA_CACHE_DIR="$cache" \
+    CURL_CALLS="$calls" CURL_INT_PARENT=1 \
+    "$BASH_BIN" -c '. "$1"; color_init; cmd_preflight --prefetch' _ "$ROOT/bin/homefield" \
+    2>&1 </dev/null)"; pf_rc=$?
+  local entry="$cache/download/by-url-sha256/$IMG_URL_HASH"
+  local part_left
+  part_left="$( (shopt -s nullglob; set -- "$entry"/data.part*; echo $#) )"
+  record "an interrupt during the pre-fetch exits 130 and leaves no lock or partial" "130/0/yes" \
+    "$pf_rc/$part_left/$([ ! -e "$entry/.prefetch.lock" ] && echo yes || echo no)"
+}
+
+# shellcheck disable=SC2016
 case_prefetch_tty_and_flags() {
   local d="$work/pf-tty" tpl="$work/pf-tty.yaml" cache="$work/pf-tty-cache" calls="$work/pf-tty-curl" out rc
   stub_dir "$d" limactl gh python3 brew uname sw_vers awk dirname mkdir rm mv curl
@@ -715,6 +736,7 @@ case_prefetch_concurrency_and_lock() {
 case_prefetch_non_tty_skips
 case_prefetch_downloads_and_caches
 case_prefetch_failures_warn_only
+case_prefetch_interrupt_cleans_up
 case_prefetch_tty_and_flags
 case_prefetch_concurrency_and_lock
 

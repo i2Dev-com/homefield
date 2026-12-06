@@ -140,7 +140,7 @@ update_api() {
         fi
         ;;
       tags)
-        if out="$(gh api "repos/${repo}/tags?per_page=100" --jq '.[].name' 2>/dev/null)" && [ -n "$out" ]; then
+        if out="$(gh api --paginate "repos/${repo}/tags?per_page=100" --jq '.[].name' 2>/dev/null)" && [ -n "$out" ]; then
           printf '%s\n' "$out"
           return 0
         fi

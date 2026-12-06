@@ -25,8 +25,28 @@ public_api() {
   case "$what" in
     commits) curl -fsSL --max-time 15 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/${repo}/commits/${ref}" ;;
     tags)
-      curl -fsSL --max-time 15 "https://api.github.com/repos/${repo}/tags?per_page=100" |
-        sed -n 's/^ *"name": *"\([^"]*\)".*/\1/p'
+      # Page through the tag list (100 a page): a repository with more tags
+      # than one page would otherwise never see its newest ones, and the
+      # highest release tag could sit on page 2. A page with fewer than 100
+      # tags is the last one. The count is bash's own (read, one name a
+      # line): the loop runs where grep may not be on PATH (public_api is
+      # curl and sed only), and a missing grep would make the count empty,
+      # the `[` fail, and the loop fetch pages forever.
+      local url="https://api.github.com/repos/${repo}/tags?per_page=100" names page=1 name count
+      while [ -n "$url" ]; do
+        if ! names="$(curl -fsSL --max-time 15 "$url" |
+          sed -n 's/^ *"name": *"\([^"]*\)".*/\1/p')"; then
+          return 1
+        fi
+        printf '%s\n' "$names"
+        count=0
+        while IFS= read -r name; do
+          if [ -n "$name" ]; then count=$((count + 1)); fi
+        done <<<"$names"
+        if [ "$count" -lt 100 ]; then break; fi
+        page=$((page + 1))
+        url="https://api.github.com/repos/${repo}/tags?per_page=100&page=$page"
+      done
       ;;
   esac
 }

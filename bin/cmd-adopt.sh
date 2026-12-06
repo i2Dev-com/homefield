@@ -320,14 +320,17 @@ adopt_routing_mismatches() {
 # guard whose own options the script refuses fails here too: the guard check
 # reports that, so an empty list is right for now.
 adopt_routing_routed() {
-  local dir="$1" routed routedjob
+  local dir="$1" routed routedjob nl=$'\n'
   shift
   routed="$(python3 -I "$ROOT/routing-guard/routing_guard.py" --workflows-dir "$dir" "$@" --list 2>/dev/null)" || routed=""
   while IFS= read -r routedjob; do
     [ -n "$routedjob" ] || continue
-    case $'\n'"$ADOPT_ROUTED"$'\n' in
-      *"$'\n'${routedjob}"$'\n'*) ;;
-      *) ADOPT_ROUTED="${ADOPT_ROUTED:+${ADOPT_ROUTED}$'\n'}${routedjob}" ;;
+    # $'\n' inside double quotes is the literal text $'\n', not a newline:
+    # the newline comes from a variable, so the list keeps the real newlines
+    # the other ADOPT_ROUTED writers use and the dedup matches.
+    case "${nl}${ADOPT_ROUTED}${nl}" in
+      *"${nl}${routedjob}${nl}"*) ;;
+      *) ADOPT_ROUTED="${ADOPT_ROUTED:+${ADOPT_ROUTED}${nl}}${routedjob}" ;;
     esac
   done <<<"$routed"
 }
@@ -1434,9 +1437,20 @@ cmd_adopt() {
   if [ "$ADOPT_WAIT" = 1 ] && [ "$setup" = 0 ]; then
     die "adopt: --wait goes with --setup: it waits for the pull request that --setup opens. For a pull request you opened yourself, merge it and run: ${ADOPT_PLAIN_CMD}"
   fi
-  for entry in $(printf '%s' "$jobs" | tr ',' ' '); do
+  # The herestring cannot glob: an unquoted for-list would expand a --jobs
+  # entry like '*' against the working directory before the validation below
+  # could refuse it. The entries are trimmed of surrounding whitespace: the
+  # parsers downstream (tools/adopt.py) split on whitespace and commas both,
+  # so "ci.yml:lint, ci.yml:test" was valid before and stays valid — only
+  # the glob expansion is gone.
+  while IFS= read -r entry; do
+    entry="${entry#"${entry%%[![:space:]]*}"}"
+    entry="${entry%"${entry##*[![:space:]]}"}"
+    [ -n "$entry" ] || continue
     [[ "$entry" =~ ^[A-Za-z0-9._-]+\.ya?ml:[A-Za-z0-9_-]+$ ]] || die "adopt: --jobs entries are <workflow-file>:<job-id>, such as ci.yml:lint; got: $entry"
-  done
+  done <<EOF
+$(printf '%s' "$jobs" | tr ',' '\n')
+EOF
   command -v gh >/dev/null || die "adopt needs gh (https://cli.github.com)"
   command -v python3 >/dev/null || die "adopt needs python3"
   [ -z "$app_id" ] || command -v openssl >/dev/null || die "adopt --app-id needs openssl"

@@ -458,7 +458,7 @@ record "multi-repo text output includes both repos and incomplete notice" "0/yes
 iso_out="$(python3 -I "$ROOT/tools/cost.py" --help 2>&1)"
 rc=$?
 record "python3 -I tools/cost.py --help works cleanly" "0/yes" \
-  "$rc/$(echo "$iso_out" | grep -q 'homefield cost' && echo yes || echo no)"
+  "$rc/$(echo "$iso_out" | grep -q 'usage: tools/cost.py' && echo yes || echo no)"
 
 echo
 echo "validation and fixture errors (no tracebacks)"

@@ -232,6 +232,8 @@ record "live: repeated --repo asks each repository" "2/2" \
 GH_FAIL=1 live --repo acme/app --since 2026-10-01 --until 2026-10-02
 record "live: a gh failure is the one-line refusal, not a traceback" "nonzero/yes/no" \
   "$(nonzero "$rc")/$(echo "$out" | grep -q 'gh api repos/acme/app/.* failed' && echo yes || echo no)/$(echo "$out" | grep -q Traceback && echo yes || echo no)"
+record "live: a failure in one day's worker is one message, not one per worker thread" "1/0/yes" \
+  "$(echo "$out" | grep -c 'gh api repos/acme/app/.* failed')/$(echo "$out" | grep -c 'gh api repos/acme/app/.* failed' | awk '$1 <= 1 {print 0; exit} {print $1}')/$(echo "$out" | grep -q Traceback && echo no || echo yes)"
 # The report follows HOMEFIELD_GITHUB_HOST (--hostname), like every other
 # gh call: it must reach the host the runner is registered at, not gh's
 # ambient GH_HOST (#329).
