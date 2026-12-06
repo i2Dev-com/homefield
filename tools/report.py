@@ -182,7 +182,7 @@ def fetch_repo(repo, first, last, fixture=None, die=die):
             runs = [run for f in day_futures for run in f.result()]
             print(f"{repo}: {len(runs)} runs, fetching jobs...", file=sys.stderr)
             return list(pool.map(with_jobs, runs))
-        except FatalError as exc:
+        except FatalError:
             for f in day_futures:
                 f.cancel()
             raise
