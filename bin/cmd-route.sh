@@ -27,6 +27,7 @@ autoflip_file() { printf '%s/autoflip' "${HOMEFIELD_STATE_DIR:-$HOME/.local/stat
 # The awk condition shared by the record readers: the line's repo is r and
 # its host is hval (an empty third field is github.com, so a legacy line and
 # a github.com line are the same record).
+# shellcheck disable=SC2016  # an awk program: $2/$3 are awk's fields, not the shell's
 RECORD_IS='($2 == r && ($3 == "" ? "github.com" : $3) == hval)'
 
 # The events a record's demand filter can name, and the values the other two
@@ -125,7 +126,7 @@ runner_serves_repo() {
 scope_owner() {
   local host owner
   host="$(github_host "$1")"
-  owner="${1#*${host}/}"
+  owner="${1#*"${host}"/}"
   printf '%s' "${owner%/}"
 }
 
@@ -207,6 +208,11 @@ route_stop_fallback() {
   local owner repo_scope=org
   owner="$(scope_owner "$url")"
   case "$owner" in */*) repo_scope=repo ;; esac
+  # The loop body rewrites the record file through cmd_route and record_add —
+  # both rewrite atomically (mktemp + mv), so the open stdin keeps the inode
+  # it was opened with and the loop iterates the snapshot it started from.
+  # Reading a file the body rewrites is the design, not a race.
+  # shellcheck disable=SC2094
   while read -r label repo rhost revents rdependabot rmode; do
     [ -n "$repo" ] || continue
     # The host field (a legacy line without one reads as github.com): this
@@ -336,6 +342,11 @@ route_start_restore() {
   fi
   labels="$(lower "$labels")"
   owner="$(scope_owner "$url")"
+  # The loop body drops entries from the record file through record_drop and
+  # cmd_route — both rewrite atomically (mktemp + mv), so the open stdin keeps
+  # the inode it was opened with and the loop iterates the snapshot it started
+  # from. Reading a file the body rewrites is the design, not a race.
+  # shellcheck disable=SC2094
   while read -r label repo rhost revents rdependabot rmode; do
     [ -n "$repo" ] || continue
     # The host field (a legacy line without one reads as github.com): only

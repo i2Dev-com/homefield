@@ -1129,6 +1129,10 @@ scale_grow() {
     local phooks="" pbase pfile pdup="" hout=""
     local -a pnames=() pfiles=()
     if [ "$pok" = 1 ]; then
+      # The record is one space-separated line, split into one argument per
+      # preset the way preset_hooks_of reads them (quoted, it would be one
+      # preset named "hosted buildx-rosetta").
+      # shellcheck disable=SC2086
       hout="$(preset_hooks_of ${PRIMARY_PRESETS})" || pok=0
     fi
     if [ "$pok" = 0 ]; then

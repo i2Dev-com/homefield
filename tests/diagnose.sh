@@ -790,6 +790,7 @@ record "no webhook agent: no receiver line" "0/no" "$rc/$(has "$out" 'Webhook re
 # A multi-VM --json run whose child dies before it renders must not wrap an
 # empty entry: the failure is an object, and the document still parses.
 echo "a child that dies before it renders:"
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 out="$(HOMEFIELD_SOURCE_ONLY=1 "$BASH_BIN" -c '
   . "$1"
   # The parent collects the prerequisites before it calls the children, and

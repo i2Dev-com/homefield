@@ -119,6 +119,10 @@ HOMEFIELD_SOURCE_ONLY=1
 
 MOCK_MODE="empty"
 
+# The stubs below replace the real functions the code under test calls
+# (bin/homefield's modules): the suite drives fleet_watch_tick and friends,
+# which call these by name, so shellcheck never sees a call here.
+# shellcheck disable=SC2329
 vm_instances() {
   case "$MOCK_MODE" in
     empty) return 0 ;;
@@ -167,6 +171,7 @@ st_collect() {
   esac
 }
 
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 state_get() {
   if [ "$1" = "ephemeral" ] && [ "$INSTANCE" = "homefield-2" ]; then
     echo "1"
@@ -274,6 +279,7 @@ record "cmd_install with existing VM: logs CPU/RAM budget warning" "yes/yes" \
 export HOMEFIELD_STATE_DIR="$TMP/state"
 mkdir -p "$HOMEFIELD_STATE_DIR/route-watcher"
 
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 scale_exec() {
   printf '%s\n' "scale:$*" >>"$calls"
   case "$1 $2" in
@@ -340,10 +346,14 @@ runner_serves_repo() {
   fi
   return "${SERVES_RC:-0}"
 }
-# shellcheck disable=SC2034  # read by the scaler through runner_on_github
+# The stubs below replace the real functions the scaler calls by name, so
+# the checker never sees a call in this file.
+# shellcheck disable=SC2034,SC2329  # read by the scaler through runner_on_github; the code under test calls it
 runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
 route_start_restore() { printf 'restore:%s:%s\n' "$1" "$2" >>"$calls"; return "${RESTORE_RC:-0}"; }
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 queued_wait_since() { [ -n "$QUEUED_SINCE" ] && printf '%s\n' "$QUEUED_SINCE"; return 0; }
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 hosted_activity_since() { [ -n "$HOSTED_SINCE" ] && printf '%s\n' "$HOSTED_SINCE"; return 0; }
 vm_instances() {
   # FLEET_LIST is space-separated: one line per VM, the way Lima lists.
@@ -485,6 +495,7 @@ record "wake-from-zero: hosted activity wakes at once, no wait" "1/yes" \
 # every active run counts, the permissive model — instead of being read as
 # the guard's defaults (which would silence a simple-mode repository's
 # push and schedule demand). The function stub records its arguments.
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 hosted_activity_since() {
   printf 'hosted-activity:%s\n' "$*" >>"$calls"
   [ -n "${HOSTED_SINCE:-}" ] && printf '%s\n' "$HOSTED_SINCE"
@@ -505,6 +516,7 @@ fleet_watch_tick >/dev/null 2>&1 || true
 record "wake-from-zero: a legacy three-field entry is asked without a profile" "1" \
   "$(called '^hosted-activity:org/repo github.com$')"
 # Restore the suite's function-level stub for the sections below.
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 hosted_activity_since() { [ -n "${HOSTED_SINCE:-}" ] && printf '%s\n' "$HOSTED_SINCE"; return 0; }
 
 # 12. A hand-stopped VM stays down: no dark line, no wake
@@ -554,6 +566,7 @@ record "the restore retry: a Running online auto_route VM restores flipped repos
 # clock is the suite's controlled one: the fixture's queued-since and the
 # tick's now both read CLOCK_EPOCH, so the queued job has always waited
 # ~1000 s.
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 runner_on_github() {
   printf 'wake-poll\n' >>"$calls"
   if [ "$(called '^wake-poll$')" -le "${WAKE_OFFLINE_FIRST:-0}" ]; then

@@ -271,6 +271,7 @@ record "the guest cannot be asked: no clear answer, never read as closed" "0/yes
 # The probe's INT/TERM trap must not cost the caller its own traps: run
 # loopback_listen with the caller's INT trap set, let it fail (nothing
 # answers), and check the trap is back.
+# shellcheck disable=SC2016  # the eval'd string expands its own vars
 run_probe NC_BIND_FAIL=1 CALLER_TRAP=1 -- eval 'trap "echo caller-int-trap" INT; loopback_listen >/dev/null 2>&1 || true; printf "%s\n" "$(trap -p INT)"; exit 0'
 record "after a failed probe, the caller's own INT trap is back" "yes/no" \
   "$(has "$out" 'caller-int-trap')/$(has "$out" 'loopback_probe_interrupt')"

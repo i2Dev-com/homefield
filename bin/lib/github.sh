@@ -440,7 +440,7 @@ ask_personal_repo() {
 announce_account() {
   local slug="${1%/}" group="$2" how="detected" host
   host="$(github_host "$1")"
-  slug="${slug#https://${host}/}"
+  slug="${slug#"https://${host}/"}"
   [ -z "$ACCOUNT_FORCE" ] || how="forced by --${ACCOUNT_FORCE}"
   case "$ACCOUNT_MODE" in
     personal)

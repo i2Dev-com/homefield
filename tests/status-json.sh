@@ -223,6 +223,7 @@ record "two VMs, one broken: wrapper unhealthy, exit 1" "False/1" "$(json_field 
 # A child that dies before it renders (a refused command, a killed process)
 # must not leave an empty entry that makes the whole document invalid JSON:
 # the wrapper reports the failure as an object instead.
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 out="$(HOMEFIELD_SOURCE_ONLY=1 "$BASH_BIN" -c '
   . "$1"
   instance_command() { return 1; }
