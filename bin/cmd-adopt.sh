@@ -1471,6 +1471,7 @@ EOF
   [ "$dry" = 0 ] || log "dry run: nothing will be changed"
 
   ADOPT_TMP="$(mktemp -d)"
+  # shellcheck disable=SC2329  # run by the EXIT trap below
   adopt_cleanup() {
     rm -rf "$ADOPT_TMP"
     if [ -n "$ADOPT_ORIG_GH_TOKEN_SET" ]; then

@@ -416,8 +416,8 @@ record "status render with ST_REG=no and ephemeral_error: shows mode and ERROR" 
 
 # 13. provision.sh re_register restores via EXIT trap even if rm fails under set -e
 : >"$rereg_calls"
-# shellcheck disable=SC2016  # inner bash -c expands its own vars
 rm_fail_rc=0
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 env -i \
   PATH="$STUBS" \
   RUNNER_HOME="$REREG_WORK/runner" \
@@ -478,8 +478,8 @@ env -i \
     re_register
   ' _ "$REREG_FN" >/dev/null 2>&1 || true
 : >"$retry_calls"
-# shellcheck disable=SC2016  # inner bash -c expands its own vars
 retry_rc=0
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 env -i \
   PATH="$STUBS" \
   RUNNER_HOME="$RETRY_WORK/runner" \
@@ -592,8 +592,8 @@ record "re-register --watch discovers non-default ephemeral instance" "0/yes" "$
 # 17. provision.sh re_register accepts clean ephemeral exit (Result=success) after Listening for Jobs
 DONE_WORK="$TMP/rereg-done"
 mkdir -p "$DONE_WORK/runner"
-# shellcheck disable=SC2016  # inner bash -c expands its own vars
 done_rc=0
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 env -i \
   PATH="$STUBS" \
   RUNNER_HOME="$DONE_WORK/runner" \
@@ -1033,7 +1033,7 @@ env -i \
     . "$1"
     re_register
   ' _ "$REREG_FN" >/dev/null 2>&1 || leak_rc=$?
-leaked="$(ls -A "$LEAK_WORK/tmp" | wc -l | tr -d ' ')"
+leaked="$(find "$LEAK_WORK/tmp" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')"
 record "provision.sh re_register: a failed .env install fails visibly and leaves no temp file" "nonzero/0" \
   "$(nonzero "$leak_rc")/$leaked"
 

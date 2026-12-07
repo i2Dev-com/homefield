@@ -422,22 +422,24 @@ webhook_status() {
       echo "agent: installed but not loaded (launchctl load $(webhook_plist_path))"
       rc=1 ;;
   esac
-  hostname="$(webhook_config_get hostname)" &&
-    port="$(webhook_config_get port)" ||
-    {
-      echo "setup: config missing (re-run 'homefield webhook setup --hostname <fqdn>')"
-      return 1
-    }
+  if ! hostname="$(webhook_config_get hostname)" || ! port="$(webhook_config_get port)"; then
+    echo "setup: config missing (re-run 'homefield webhook setup --hostname <fqdn>')"
+    return 1
+  fi
   echo "url: $(webhook_url)"
-  [ -s "$(webhook_secret_file)" ] && echo "secret: present" || {
+  if [ -s "$(webhook_secret_file)" ]; then
+    echo "secret: present"
+  else
     echo "secret: missing (re-run 'homefield webhook setup')"
     rc=1
-  }
+  fi
   local id
-  id="$(webhook_tunnel_id)" && [ -n "$id" ] && echo "tunnel: $id" || {
+  if id="$(webhook_tunnel_id)" && [ -n "$id" ]; then
+    echo "tunnel: $id"
+  else
     echo "tunnel: not found (cloudflared tunnel list; re-run 'homefield webhook setup')"
     rc=1
-  }
+  fi
   if webhook_receiver_answers "$port"; then
     # The listener answers the receiver's healthz: it is our receiver.
     echo "receiver: listening on 127.0.0.1:$port"

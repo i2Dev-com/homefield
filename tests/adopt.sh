@@ -894,6 +894,7 @@ record "...the arm64 guard's routed jobs are the ones advised" "yes/no" \
 # up with that text between them and the same job was added once per guard.
 mkdir -p "$work/wf-sameguard"
 { header; emit_job lint "$expr" "$(guard ci.yml:lint)"; emit_job test "$expr" "$(guard ci.yml:lint)"; } >"$work/wf-sameguard/ci.yml"
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 routed="$("$BASH" -c 'HOMEFIELD_SOURCE_ONLY=1
 . "$1"; shift
 ADOPT_ROUTED=""

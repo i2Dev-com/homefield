@@ -16,8 +16,10 @@ route watcher's wake, which gave up on a runner that was slow to come
 online and left the flipped repositories hosted until the next start
 (#342), six reporting defects `status`, `setup` and `diagnose` carried
 (#333), twelve audit bugs across the tool, `adopt`, `prefetch`,
-`provision.sh` and the Python helpers (#334), and the auto-update rollback
-loop a missing route watcher caused (#361). Every change is compatible:
+`provision.sh` and the Python helpers (#334), the auto-update rollback
+loop a missing route watcher caused (#361), and closed CI's lint gaps,
+relocated the tap release helper and completed the help text (#335). Every
+change is compatible:
 the scaler creates spares it previously
 refused for good primaries (hooks the recorded presets explain), skips
 runner names it previously died on, and stops making API calls it cannot
@@ -175,6 +177,21 @@ today.
   release back forever on a Mac that had opted in and then lost the
   agent — re-downloading and re-upgrading every VM each interval, and
   exiting 1 after the rollback too, for the same reason.
+
+- Hardened: CI's lint no longer skips the two daemon Python scripts —
+  `bin/route-watcher.py` and `bin/webhook-receiver.py` are compiled and
+  ruff-checked beside `tools/` and `routing-guard/` — and ShellCheck runs at
+  the `info` severity the tree is clean at, instead of pinned to `warning`
+  above the info-level findings it carried (#335). The tap release
+  automation moved from `bin/cmd-tap-release.sh` to `tools/tap-release.sh`:
+  it matched `bin/cmd-*.sh`, so every `homefield` invocation sourced it, and
+  its git credential helper wrote a persistent `$HOME/.git-cred-helper` that
+  nothing removed; the helper now lands in the run's work directory, which
+  the caller already clears, and the function declares the variable it was
+  missing. The help text is complete — `homefield help` carries the webhook
+  subcommand reference and `--help` lists `re-register`, `update` and
+  `webhook`. None of it touches the routing guard, its expression or its
+  defaults.
 
 ## v0.6.1 (2026-12-01)
 

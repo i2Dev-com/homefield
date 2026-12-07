@@ -1024,9 +1024,6 @@ tharness() {
   err="$(cat "$work/err")"
 }
 tharness_env=()
-# lima_for <name> <status>: a VM Lima lists and a stored config for: the
-# marker line first (vm_instances' HomeField check), then the size the
-# scaler's budget and secondary installs read.
 # lima_for <name> [cpus] [memory]: a VM Lima lists and a stored config for:
 # the marker line first (vm_instances' HomeField check), then the size the
 # scaler's budget and secondary installs read.
@@ -1035,31 +1032,6 @@ lima_for() {
   printf '# Lima VM for the local GitHub Actions runner.\ncpus: %s\nmemory: %s\n' \
     "${2:-6}" "${3:-5GiB}" >"$work/home/.lima/$1/lima.yaml"
 }
-# tick_env: the common fixture set: one Running VM whose runner serves
-# homefield-ci on github.com, one queued run that has waited long enough (a
-# created_at of 2020 is older than any threshold the tests set).
-tick_env() {
-  lima_for homefield 6 5GiB
-  mkdir -p "$work/settings"
-  printf 'my-mac-homefield\nhttps://github.com/acme\n42\n' >"$work/settings/homefield"
-  printf 'homefield-ci acme/api github.com\n' >"$state/routing"
-  printf 'auto_route=1\n' >"$state/homefield.state"
-  tharness_env=(
-    LIMA_ROWS='homefield Running\n'
-    LIMA_HOME="$work/home/.lima"
-    SETTINGS_DIR="$work/settings"
-    JOBS_DIR="$work/jobs"
-    GH_RUNNERS=$'42\tmy-mac-homefield\tonline\tself-hosted,linux,arm64,homefield-ci\n'
-    GH_GROUPS=$'Default\tselected\tfalse\t1\n'
-    GH_GROUP_RUNNERS='42\n'
-    GH_GROUP_REPOS='acme/api\n'
-    GH_RUNS='9001\t2020-01-01T00:00:00Z\n'
-    GH_JOBS='5\n'
-    HOMEFIELD_SCALE_WAIT=10 HOMEFIELD_SCALE_IDLE=100
-  )
-}
-# th_state <key>: the tick record's value for the key.
-th_state() { awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$state/route-watcher/scale-state" 2>/dev/null; }
 
 printf 'homefield-ci acme/api\n' >"$state/routing"
 hf "${stop_env[@]}" GH_RUNNERS="$runner_rows" -- stop --route-hosted

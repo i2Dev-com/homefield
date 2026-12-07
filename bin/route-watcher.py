@@ -134,6 +134,7 @@ def update_hold_active():
             capture_output=True,
             text=True,
             timeout=5,
+            check=False,
         ).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -283,10 +284,9 @@ def run_route_watch(mode, budget):
         if time.time() >= deadline:
             kill_tree(proc)
             log(
-                "route-watch %s did not finish within %ds; killed. Repositories "
+                f"route-watch {mode} did not finish within {int(budget)}s; killed. Repositories "
                 "it did not reach keep their previous routing; the next wake or "
                 "start sorts the rest out."
-                % (mode, int(budget))
             )
             return False
 
@@ -339,9 +339,9 @@ def _wake_run(gen):
                 if wake_proc is proc:
                     wake_proc = None
             log(
-                "route-watch wake did not finish within %ds; killed. Repositories "
+                f"route-watch wake did not finish within {int(WAKE_BUDGET)}s; killed. Repositories "
                 "it did not reach keep their previous routing; the next wake or "
-                "start sorts the rest out." % int(WAKE_BUDGET)
+                "start sorts the rest out."
             )
             return
 
@@ -461,10 +461,10 @@ def run_scale_tick():
                 if scale_proc is proc:
                     scale_proc = None
             log(
-                "fleet watch tick did not finish within %ds; killed. A "
+                f"fleet watch tick did not finish within {int(SCALE_TICK_BUDGET)}s; killed. A "
                 "secondary it was half-creating stays behind; the next tick "
                 "reconciles it, or `bin/homefield reset --instance <name>` "
-                "removes it by hand." % int(SCALE_TICK_BUDGET)
+                "removes it by hand."
             )
             return
 
@@ -483,7 +483,7 @@ def _scale_loop():
         try:
             run_scale_tick()
         except Exception as exc:  # noqa: BLE001 - the loop must survive
-            log("fleet watch tick failed: %r" % (exc,))
+            log(f"fleet watch tick failed: {exc!r}")
 
 
 def acknowledge(root_port, message_argument):
@@ -521,6 +521,7 @@ def stop_webhook_tick():
             capture_output=True,
             text=True,
             timeout=5,
+            check=False,
         ).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return
@@ -608,9 +609,9 @@ def main():
     global root_port, deferred_wake_thread
     if not os.path.exists(HOMEFIELD):
         log(
-            "route-watcher: %s is missing; the helper must live next to "
+            f"route-watcher: {HOMEFIELD} is missing; the helper must live next to "
             "homefield. Reinstall the tool or rerun "
-            "`bin/homefield upgrade --auto-route`." % HOMEFIELD
+            "`bin/homefield upgrade --auto-route`."
         )
         return 1
     port_ref = ctypes.c_void_p()

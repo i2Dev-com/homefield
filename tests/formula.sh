@@ -156,12 +156,13 @@ run_release() {
   tag="$1"
   work="$2"
   shift 2
+  # shellcheck disable=SC2016  # inner bash -c expands its own vars
   out="$(env -i HOME="$work/env/home" PATH="$stubs" \
     TAP_REPO="$TAP_REPO" TAP_TEMPLATE="$fixture/formula/homefield.rb" \
     FIXTURE_FOR_CURL="$fixture/release.tgz" \
     SHA256_FOR_CURL="$new_sha256" CALLS="$calls" \
     "${envs[@]+"${envs[@]}"}" \
-    "$BASH_BIN" -c '. "$1"; tap_release "$2" "$3"' _ "$ROOT/bin/cmd-tap-release.sh" "$tag" "$work" 2>&1)"
+    "$BASH_BIN" -c '. "$1"; tap_release "$2" "$3"' _ "$ROOT/tools/tap-release.sh" "$tag" "$work" 2>&1)"
   rc=$?
 }
 
@@ -188,8 +189,9 @@ record "the formula tests homefield version" "yes" "$(has "$(cat "$formula")" 's
 # ── The release update ───────────────────────────────────────────────────────
 
 echo "the release update"
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 TAP_TEMPLATE="$fixture/formula/homefield.rb" "$BASH_BIN" -c \
-  '. "$1"; update_formula "$2" "$3" "$4" "$5"' _ "$ROOT/bin/cmd-tap-release.sh" \
+  '. "$1"; update_formula "$2" "$3" "$4" "$5"' _ "$ROOT/tools/tap-release.sh" \
   "$fixture/formula/homefield.rb" "v${new_version}" "$new_sha256" "$work/updated/homefield.rb"
 record "the version is rewritten" "$new_version" "$(formula_value "$work/updated/homefield.rb" version)"
 record "the url version is rewritten" "$new_version" "$(formula_value "$work/updated/homefield.rb" url | sed 's|^.*tar\.gz/v\([^"]*\).*|\1|')"

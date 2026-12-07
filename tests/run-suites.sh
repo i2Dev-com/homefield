@@ -50,6 +50,10 @@ export WORKDIR="$work"
 # The pool: xargs keeps $concurrency suites running, feeding the next one
 # as a worker frees. Each suite writes its own log, exit code, and wall
 # time; the ordered report below prints them.
+# $suites is one space-separated line (the shape the state files use), split
+# into one suite per line deliberately; the xargs body is a bash -c program
+# that expands its own vars.
+# shellcheck disable=SC2086,SC2016
 printf '%s\n' $suites |
   xargs -P "$concurrency" -n 1 bash -c '
     suite="$1"

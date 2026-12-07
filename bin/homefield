@@ -742,6 +742,7 @@ usage() {
     usage_sec_memory \
     usage_sec_report \
     usage_sec_fleet \
+    usage_sec_webhook \
     usage_tokens
 }
 
@@ -810,6 +811,7 @@ Commands:
   setup      The whole first-time setup in one command (install's options)
   install    Create the VM, provision it and register the runner
   upgrade    Re-run provisioning on a registered runner
+  re-register Re-register an ephemeral runner with a fresh one-hour token
   status     Show each VM, its registration and whether a job is running
   start      Boot each VM, then report whether its runner is taking jobs
   stop       Stop each VM (refused while a job is running)
@@ -824,6 +826,10 @@ Commands:
   report     Queue wait, duration and minutes of jobs, local against hosted
   fleet      Fleet-wide status (with --json), start/stop across all VMs, and
              the demand scaler (`fleet watch`)
+  webhook    The webhook receiver: wake the scaler on workflow_job deliveries
+             (setup, connect, status, remove)
+  update     Update this tool and every idle VM to the latest patch release,
+             then verify with diagnose
   version    Show the installed version, and whether a newer one exists
 
 Run `bin/homefield help <command>` for a command's options, `bin/homefield

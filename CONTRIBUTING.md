@@ -37,7 +37,8 @@ bash tests/runner-name.sh          # RUNNER_NAME and RUNNER_GROUP validation
 bash tests/start-stop.sh           # `homefield start` and `homefield stop`
 bash tests/status-json.sh          # `homefield status --json`
 bash tests/run-suites.sh           # all of the above in a bounded worker pool, as CI runs them
-shellcheck --severity=warning bin/homefield install.sh bin/cmd-*.sh bin/lib/*.sh \
+shellcheck --severity=info bin/homefield install.sh bin/cmd-*.sh bin/lib/*.sh \
+  tools/tap-release.sh \
   vm/provision.sh vm/guest/* vm/presets/*/*.sh \
   routing-guard/tests/run.sh tests/*.sh
 actionlint

@@ -145,9 +145,11 @@ jobs:
             "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/${tarball}"
           echo "${SHELLCHECK_SHA256}  ${tarball}" | sha256sum -c -
           tar -xJf "$tarball" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck" --strip-components=1
-          # The bin/ modules are clean at warning level; two info-level SC2153s in
-          # bin/cmd-preflight.sh remain, so the severity is pinned here.
-          ./shellcheck --severity=warning bin/homefield install.sh bin/cmd-*.sh bin/lib/*.sh \
+          # Info level and up: the tree is clean at it, so a new info-level
+          # finding (a shadowed or never-invoked function, a subtle quoting
+          # issue) fails CI instead of hiding under a warning-level pin.
+          ./shellcheck --severity=info bin/homefield install.sh bin/cmd-*.sh bin/lib/*.sh \
+            tools/tap-release.sh \
             vm/provision.sh vm/guest/* vm/presets/*/*.sh \
             routing-guard/tests/run.sh tests/*.sh
 
@@ -168,8 +170,12 @@ jobs:
           wheel="ruff-wheel/ruff-${RUFF_VERSION}-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
           echo "${RUFF_SHA256}  ${wheel}" | sha256sum -c -
           python3 -m pip install --quiet --no-index --find-links ruff-wheel "ruff==${RUFF_VERSION}"
-          python3 -m py_compile tools/*.py routing-guard/routing_guard.py
-          python3 -m ruff check tools/ routing-guard/
+          # The daemon scripts in bin/ are Python like tools/ and routing-guard/:
+          # they ship in the release tarball and run on the host and in the
+          # guest, so they are compiled and linted with the rest.
+          python3 -m py_compile tools/*.py routing-guard/routing_guard.py \
+            bin/route-watcher.py bin/webhook-receiver.py
+          python3 -m ruff check tools/ routing-guard/ bin/route-watcher.py bin/webhook-receiver.py
 
       # Pinned and checksum-verified. Other repositories run this repository's
       # action to guard their routing, so nothing in its CI executes a download

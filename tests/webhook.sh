@@ -318,7 +318,7 @@ want=$((ticks_base + 1))
 record "a non-dict repository: one tick" "$want" "$(await_ticks "$want")"
 ticks_base="$(ticks)"
 
-out="$(raw $PORT $'POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n')" # 1 MiB + 1 of a
+out="$(raw "$PORT" $'POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n')" # 1 MiB + 1 of a
 record "oversized Content-Length: 413 before anything else" "413" "$out"
 
 mv "$SECRET_FILE" "$TMP/secret.away"
@@ -326,7 +326,7 @@ out="$(post workflow_job queued missing)"
 record "no secret on disk: 503, no tick" "503/0" "$out/$(($(ticks) - ticks_base))"
 mv "$TMP/secret.away" "$SECRET_FILE"
 
-out="$(raw $PORT $'POST /webhook HTTP/1.1\r\nHost: x\r\n\r\n')"
+out="$(raw "$PORT" $'POST /webhook HTTP/1.1\r\nHost: x\r\n\r\n')"
 record "missing Content-Length: 411" "411" "$out"
 
 # keep-alive desync: a response sent before the body is read (404, 411,
@@ -601,6 +601,7 @@ HOOK_STUBS="$TMP/stubs-port-free"
 probe() {
   local fn="$1"
   shift
+  # shellcheck disable=SC2016  # inner bash -c expands its own vars
   env -i HOME="$HOME" PATH="$PATH" HOMEFIELD_SOURCE_ONLY=1 HOMEFIELD_STATE_DIR="$TMP/state2" \
     "$BASH" -c '. "$1"; shift; status=0; "$@" || status=$?; printf "%s" "$status"' \
     _ "$ROOT/bin/homefield" "$fn" "$@"
@@ -736,6 +737,7 @@ export CF_MARKER="$TMP/marker"
 run() {
   local state="$1"
   shift
+  # shellcheck disable=SC2016  # inner bash -c expands its own vars
   env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" HOMEFIELD_SOURCE_ONLY=1 \
     HOMEFIELD_STATE_DIR="$state" CF_MARKER="$CF_MARKER" \
     CALLS_HOMEFIELD="$calls_homefield" CALLS_LAUNCHCTL="$calls_launchctl" \
@@ -913,6 +915,7 @@ record "setup: the override is baked into the plist" "yes" \
 # points at) and the tuning (the plist's baked value): a receiver started
 # on the default tunnel would never see a delivery
 unset HOMEFIELD_WEBHOOK_TUNNEL HOMEFIELD_WEBHOOK_READ_TIMEOUT
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 env -i HOME="$HOME" PATH="$PATH" HOMEFIELD_SOURCE_ONLY=1 \
   HOMEFIELD_STATE_DIR="$STATE4" \
   "$BASH" -c '. "$1"; shift; status=0; "$@" || status=$?; printf "%s" "$status"' \
@@ -961,6 +964,7 @@ record "setup: the re-run's agent no longer bakes the old tunnel" "0" \
 # under the shell's own resolution, and an agent reading a different
 # state dir would answer 403 to every delivery. Only a refresh (upgrade
 # --auto-route) reads the installed plist back.
+# shellcheck disable=SC2016  # inner bash -c expands its own vars
 env -i HOME="$HOME" PATH="$PATH" HOMEFIELD_SOURCE_ONLY=1 \
   "$BASH" -c '. "$1"; shift; status=0; "$@" || status=$?; printf "%s" "$status"' \
   _ "$ROOT/bin/homefield" webhook_agent_install 18787 >/dev/null 2>&1
@@ -992,7 +996,7 @@ record "connect: the body subscribes workflow_job" "yes" "$(has "$(cat "$TMP/bod
 record "connect: the body carries the public URL" "yes" "$(has "$(cat "$TMP/body.json" 2>/dev/null)" 'https://webhook.example.com/webhook')"
 record "connect: the secret never appears on a command line" "0" "$(grep -c -e "$(cat "$STATE2/route-watcher/webhook/secret")" "$calls_gh" || true)"
 record "connect: prints the hook id" "yes" "$(has "$out" '4242')"
-record "connect: no request body file is left behind" "0" "$(ls -A "$CONNECT_TMPDIR" 2>/dev/null | wc -l | tr -d ' ')"
+record "connect: no request body file is left behind" "0" "$(find "$CONNECT_TMPDIR" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')"
 
 # shellcheck disable=SC2034  # read by the gh stub in the subshell
 GH_HOOKS_JSON='[{"id": 7, "config": {"url": "https://webhook.example.com/webhook"}}]'
@@ -1014,7 +1018,7 @@ out="$(run "$STATE2" connect o/r)"
 rc=$?
 record "connect: a failed refresh exits nonzero" "nonzero" "$(nonzero $rc)"
 record "connect: a failed refresh leaves no body file behind" "0" \
-  "$(ls -A "$CONNECT_TMPDIR" 2>/dev/null | wc -l | tr -d ' ')"
+  "$(find "$CONNECT_TMPDIR" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')"
 unset GH_PATCH_FAIL
 
 # a remove + re-setup rotates the secret; the next connect must push the
@@ -1106,10 +1110,10 @@ rc=$?
 record "remove: exits 0" "0" "$rc"
 record "remove: launchctl unload recorded" "1" \
   "$(( $(grep -c -e '^unload -w' "$calls_launchctl" || true) - unloads_before ))"
-record "remove: the plist is gone" "0" "$(ls "$plist" 2>/dev/null | wc -l | tr -d ' ')"
-record "remove: the secret is gone" "0" "$(ls "$STATE2/route-watcher/webhook/secret" 2>/dev/null | wc -l | tr -d ' ')"
+record "remove: the plist is gone" "0" "$(find "$plist" 2>/dev/null | wc -l | tr -d ' ')"
+record "remove: the secret is gone" "0" "$(find "$STATE2/route-watcher/webhook/secret" 2>/dev/null | wc -l | tr -d ' ')"
 record "remove: a stale connect-body.json is cleaned up" "0" \
-  "$(ls "$STATE2/route-watcher/webhook/connect-body.json" 2>/dev/null | wc -l | tr -d ' ')"
+  "$(find "$STATE2/route-watcher/webhook/connect-body.json" 2>/dev/null | wc -l | tr -d ' ')"
 record "remove: the tunnel is kept without --purge" "0" \
   "$(( $(grep -c -e 'tunnel delete' "$calls_cloudflared" || true) - deletes_before ))"
 
