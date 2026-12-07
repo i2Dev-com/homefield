@@ -847,8 +847,11 @@ run is recorded in the watcher's own state file, in a `route-watcher`
 subdirectory of the state directory (the directory the routing records live
 in — a subdirectory, so a VM named `route-watcher` cannot share its state
 file with the watcher's record), `status` shows the last run for every VM
-with the fallback on, and `diagnose` turns a missing agent into a problem
-with the fixing command, and a failed last run into a hint naming the log.
+with the fallback on, and `diagnose` reports a missing agent as a hint
+with the fixing command — a capability gap, not a health problem: the
+fallback still covers stop and start, and a problem there would make
+every `update --auto` roll the release back forever (#361) — and a failed
+last run as a hint naming the log.
 The log, the `log` file in the same subdirectory, carries every flip, skip
 and failure in full. macOS grants about 30 seconds before it forces a sleep,
 so the sleep side is bounded by `HOMEFIELD_WATCH_SLEEP_BUDGET` (default

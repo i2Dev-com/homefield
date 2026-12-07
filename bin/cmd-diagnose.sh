@@ -192,9 +192,12 @@ dg_collect_guest() {
 # dg_collect_watcher: the sleep/wake watcher's facts for this VM — only
 # interesting when the automatic fallback is on (the watcher acts on this
 # VM's routing then). Mac-level facts, so this is file reads, no guest and
-# no GitHub: a missing agent is a problem (the fallback silently stops
-# covering sleep), a failed last run is a hint (it self-heals on the next
-# start or wake, but until then the repositories stay hosted).
+# no GitHub: a missing agent is a hint (a capability gap, not a health
+# problem: the fallback still covers stop and start, the update did not
+# cause the gap, and rolling an update back cannot fix it — a problem here
+# made every auto-update roll back forever, #361), a failed last run is a
+# hint too (it self-heals on the next start or wake, but until then the
+# repositories stay hosted).
 DG_WATCHER="" DG_WATCHER_RUN_AT="" DG_WATCHER_MODE="" DG_WATCHER_RESULT=""
 dg_collect_watcher() {
   DG_WATCHER="off"; DG_WATCHER_RUN_AT=""; DG_WATCHER_MODE=""; DG_WATCHER_RESULT=""
@@ -203,7 +206,7 @@ dg_collect_watcher() {
   DG_WATCHER_RUN_AT="$RW_LAST_RUN_AT" DG_WATCHER_MODE="$RW_LAST_MODE" DG_WATCHER_RESULT="$RW_LAST_RESULT"
   if [ ! -f "$(route_watcher_plist_path)" ]; then
     DG_WATCHER="not-installed"
-    dg_problem watcher "the route watcher is not installed; the automatic fallback covers stop and start but not sleep and wake" "bin/homefield upgrade --auto-route"
+    dg_hint "the route watcher is not installed; the automatic fallback covers stop and start but not sleep and wake — bin/homefield upgrade --auto-route installs it"
     return 0
   fi
   DG_WATCHER="installed"

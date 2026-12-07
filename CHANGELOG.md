@@ -15,8 +15,9 @@ Fixes the demand scaler's spare creation and tick bookkeeping (#332), the
 route watcher's wake, which gave up on a runner that was slow to come
 online and left the flipped repositories hosted until the next start
 (#342), six reporting defects `status`, `setup` and `diagnose` carried
-(#333), and twelve audit bugs across the tool, `adopt`, `prefetch`,
-`provision.sh` and the Python helpers (#334). Every change is compatible:
+(#333), twelve audit bugs across the tool, `adopt`, `prefetch`,
+`provision.sh` and the Python helpers (#334), and the auto-update rollback
+loop a missing route watcher caused (#361). Every change is compatible:
 the scaler creates spares it previously
 refused for good primaries (hooks the recorded presets explain), skips
 runner names it previously died on, and stops making API calls it cannot
@@ -162,6 +163,18 @@ today.
   still run), the main thread turns the first into the single die message,
   and `cost` renders it in its own voice; `cost`'s usage line names
   `tools/cost.py`, which is how it is run. Every change is compatible.
+
+- Fixed: `diagnose` no longer fails a VM whose automatic fallback is on
+  but whose route-watcher agent is missing (#361). The missing agent is a
+  capability gap, not a health problem — the fallback still covers stop
+  and start, the update did not cause it, and rolling an update back
+  cannot fix it — so it is a hint now (`bin/homefield upgrade
+  --auto-route` installs it), while the VM's report line and the
+  `--json`'s `route_watcher` object still say `not-installed`. Before,
+  the missing agent was a problem, so `update --auto` rolled every
+  release back forever on a Mac that had opted in and then lost the
+  agent — re-downloading and re-upgrading every VM each interval, and
+  exiting 1 after the rollback too, for the same reason.
 
 ## v0.6.1 (2026-12-01)
 
