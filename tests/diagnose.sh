@@ -592,18 +592,20 @@ record "diagnose loopback=stale: warning and qualified summary" "0/yes/yes" \
 rm -rf "$home/.local/state/homefield"
 
 # The sleep/wake watcher's facts, for a VM with the automatic fallback on:
-# a missing agent is a problem, a failed last run a hint naming the log.
+# a missing agent a hint (a capability gap, not a health problem — a problem
+# here made every auto-update roll back forever, #361), a failed last run a
+# hint naming the log.
 echo "the sleep/wake watcher:"
 guest_fs
 state_dir="$home/.local/state/homefield"
 mkdir -p "$state_dir"
 printf 'auto_route=1\n' >"$state_dir/homefield.state"
 diag "${healthy[@]}" --
-record "auto_route=1, the agent missing: a problem with the fix, exit 1" "1/yes/yes" \
-  "$rc/$(has "$out" 'Route watcher: NOT installed')/$(has "$out" 'upgrade --auto-route')"
+record "auto_route=1, the agent missing: a hint with the fix, exit 0" "0/yes/yes/no" \
+  "$rc/$(has "$out" 'Route watcher: NOT installed')/$(has "$out" 'Next: the route watcher')/$(has "$out" 'problem')"
 
 diag "${healthy[@]}" -- --json
-record "...--json says not-installed, with the problem" "yes/yes" \
+record "...--json says not-installed, with the hint" "yes/yes" \
   "$(has "$out" '"route_watcher": {"state": "not-installed"')/$(has "$out" 'the route watcher is not installed')"
 
 # A real parser, because the watcher key moved around the vm object once and
