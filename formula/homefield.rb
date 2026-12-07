@@ -3,7 +3,7 @@
 #
 # This is the template for the Homebrew tap formula: the version, the url and
 # the sha256 below are placeholders, filled with the release's values by the
-# release automation (see bin/cmd-tap-release.sh), and the filled formula is
+# release automation (see tools/tap-release.sh), and the filled formula is
 # committed to the tap repository i2Dev-com/homebrew-homefield. This
 # repository is the source of truth for the template, and the tap repository is
 # separate from it.

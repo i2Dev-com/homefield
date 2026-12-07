@@ -3,7 +3,7 @@
 # url/version/sha256 are updated from the release tarball and the updated
 # formula is committed to the tap repository i2Dev-com/homebrew-homefield.
 #
-#   bin/cmd-tap-release.sh <tag> <work>
+#   tools/tap-release.sh <tag> <work>
 #
 # The tag is the release tag, such as $GITHUB_REF_NAME (v0.5.3). The formula
 # template is formula/homefield.rb in this checkout, and the tap repository is
@@ -20,7 +20,7 @@
 # cleanup (the release automation must not leave it behind, and tests must be
 # able to read it while it runs).
 #
-# Run:  bash bin/cmd-tap-release.sh v0.5.3 "$work"
+# Run:  bash tools/tap-release.sh v0.5.3 "$work"
 # (tests: tests/formula.sh stubs gh, curl, sha256sum and git, and runs the same
 # functions.)
 set -euo pipefail
@@ -77,11 +77,14 @@ update_formula() {
     "$template" >"$dest"
 }
 
-# git_cred_helper: a git credential helper that reads the token from the
+# git_cred_helper <work>: a git credential helper that reads the token from the
 # environment, so the token is never on the command line: it is only ever in
 # the environment, and the helper reads it when git needs credentials to push.
+# The helper lives in the work directory, not $HOME: the caller already removes
+# the work directory on exit (the direct run traps it, the tests clean it), so
+# no credential-helper file outlives the release automation.
 git_cred_helper() {
-  local helper="$HOME/.git-cred-helper"
+  local helper="${1:?git_cred_helper: the work directory is required}/.git-cred-helper"
   mkdir -p "$(dirname "$helper")"
   cat >"$helper" <<'EOF'
 #!/bin/sh
@@ -99,7 +102,7 @@ EOF
 # tap repository. A tap repository that does not exist yet is a warning, not a
 # failure, so the formula can land in this repository first.
 tap_release() {
-  local tag="$1" work="$2" sha256
+  local tag="$1" work="$2" sha256 updated
   sha256="$(release_sha256 "$tag")"
 
   # Clone the tap repository with gh (the token is in the environment). If the
@@ -136,7 +139,7 @@ tap_release() {
 
   # Commit and push it to the tap repository.
   cd "$work/tap" || return 1
-  git_cred_helper
+  git_cred_helper "$work"
   git add .
   git -c user.name="tom-bot-for-rana[bot]" \
       -c user.email="258975405+tom-bot-for-rana[bot]@users.noreply.github.com" \
