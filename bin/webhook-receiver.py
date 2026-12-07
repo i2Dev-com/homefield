@@ -220,6 +220,7 @@ def tick_child_alive():
             capture_output=True,
             text=True,
             timeout=5,
+            check=False,
         ).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         command = ""
@@ -267,7 +268,7 @@ def supervise_tick(proc):
     try:
         proc.wait(timeout=TICK_BUDGET)
     except subprocess.TimeoutExpired:
-        log("tick pid=%d exceeded the %gs budget; killing its process tree" % (proc.pid, TICK_BUDGET))
+        log(f"tick pid={proc.pid} exceeded the {TICK_BUDGET:g}s budget; killing its process tree")
         kill_tree(proc)
     with spawn_lock:
         reaped_pids.append(proc.pid)
@@ -301,7 +302,7 @@ def spawn_tick():
     os.replace(tmp, TICK_PID_FILE)
     tick_children.append(proc)
     threading.Thread(target=supervise_tick, args=(proc,), daemon=True).start()
-    log("spawned tick pid=%d (budget %gs)" % (proc.pid, TICK_BUDGET))
+    log(f"spawned tick pid={proc.pid} (budget {TICK_BUDGET:g})")
 
 
 class Receiver(http.server.BaseHTTPRequestHandler):
@@ -388,17 +389,17 @@ class Receiver(http.server.BaseHTTPRequestHandler):
             # a malformed one): accepted, nothing to ring. The action is
             # not logged — it is unvalidated payload data, and the
             # docstring promises that no payload field reaches a log line.
-            log("ignored: workflow_job action outside the allowlist (%s)" % ",".join(sorted(ACTIONS)))
+            log("ignored: workflow_job action outside the allowlist ({})".format(",".join(sorted(ACTIONS))))
             self._respond(204)
             return
 
         if not spawn_lock.acquire(blocking=False):
-            log("doorbell: another delivery is spawning a tick (action=%s)" % action)
+            log(f"doorbell: another delivery is spawning a tick (action={action})")
             self._respond(202)
             return
         try:
             if tick_child_alive():
-                log("doorbell: tick already running (action=%s)" % action)
+                log(f"doorbell: tick already running (action={action})")
                 self._respond(202)
                 return
             # A tick recorded as just spawned may not have its pid on disk yet
@@ -410,7 +411,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
             except OSError:
                 age = None
             if age is not None and age < DEBOUNCE:
-                log("doorbell: debounced (action=%s)" % action)
+                log(f"doorbell: debounced (action={action})")
                 self._respond(202)
                 return
             spawn_tick()
@@ -459,7 +460,7 @@ class ReceiverServer(http.server.ThreadingHTTPServer):
         # A connection the cap closed (or a peer that hung up mid-request)
         # surfaces here as a reset; a traceback per refused connection is
         # noise, not signal. One line, then move on.
-        log("dropped a connection from %s: %s" % (client_address[0], sys.exc_info()[1]))
+        log(f"dropped a connection from {client_address[0]}: {sys.exc_info()[1]}")
 
 
 def tunnel_command():
@@ -473,7 +474,7 @@ def tunnel_command():
         "tunnel",
         "run",
         "--url",
-        "http://127.0.0.1:%d" % PORT,
+        f"http://127.0.0.1:{PORT}",
         TUNNEL_NAME,
     ]
 
@@ -516,13 +517,13 @@ def supervise_tunnel():
             except OSError:
                 pass
             break
-        log("tunnel child pid=%d (%s)" % (tunnel_proc.pid, " ".join(cmd)))
+        log(f"tunnel child pid={tunnel_proc.pid} ({' '.join(cmd)})")
         started = time.time()
         tunnel_proc.wait()
         code = tunnel_proc.returncode
         if time.time() - started > 300.0:
             backoff = 5.0  # a healthy stretch resets the backoff
-        log("tunnel child exited rc=%s; retrying in %.0fs" % (code, backoff))
+        log(f"tunnel child exited rc={code}; retrying in {backoff:.0f}s")
         if shutdown.wait(backoff):
             break
         backoff = min(backoff + 5.0, 60.0)
@@ -543,7 +544,10 @@ def terminate(signum, frame):
     # Kill and reap the ticks this instance spawned before exiting; launchd
     # restarts the receiver, and the next delivery re-rings the doorbell.
     with spawn_lock:
-        for proc in list(tick_children):
+        # Every mutation of tick_children takes spawn_lock, and kill_tree
+        # does not touch it, so the held lock already makes this a stable
+        # snapshot — no list() copy needed.
+        for proc in tick_children:
             kill_tree(proc)
     sys.exit(0)
 
@@ -554,10 +558,7 @@ def main():
     signal.signal(signal.SIGINT, terminate)
     threading.Thread(target=supervise_tunnel, daemon=True).start()
     server = ReceiverServer(("127.0.0.1", PORT), Receiver)
-    log(
-        "listening on 127.0.0.1:%d%s (actions=%s)"
-        % (PORT, WEBHOOK_PATH, ",".join(sorted(ACTIONS)))
-    )
+    log(f"listening on 127.0.0.1:{PORT}{WEBHOOK_PATH} (actions={','.join(sorted(ACTIONS))})")
     server.serve_forever()
 
 

@@ -1,4 +1,5 @@
-# Ruff's default rules, for tools/ and routing-guard/. The tools run on the
+# Ruff's default rules, for tools/, routing-guard/ and the bin/ daemon
+# scripts (route-watcher.py, webhook-receiver.py). The tools run on the
 # host's `python3`, which macOS ships as 3.9, so target-version pins that:
 # suggestions that need a newer interpreter (itertools.pairwise, dt.UTC) then
 # do not fire. TRY004 is off: its sites raise ValueError on purpose — input
