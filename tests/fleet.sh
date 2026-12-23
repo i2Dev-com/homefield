@@ -933,8 +933,8 @@ record "wake-from-zero: an unreadable status blocks the partly-running wake too"
 # The suite stubbed the function above; re-source the real one. The gh
 # stub applies the call's --jq to the canned JSON with the system jq, so
 # the filter itself is what is under test.
-# shellcheck source=bin/cmd-fleet.sh
-. "$ROOT/bin/cmd-fleet.sh"
+# shellcheck source=bin/lib/scaler.sh
+. "$ROOT/bin/lib/scaler.sh"
 GH_MODE="hosted-activity"
 JOBS="$TMP/gh-jobs"
 mkdir -p "$JOBS"
@@ -1153,7 +1153,7 @@ rm -rf "$HOME/.lima/quoted-vm"
 # The stop proved the VM idle (no job for the whole cooldown), so the
 # wake's demand lookups would answer nothing and only burn GitHub's API;
 # the next tick reads the fleet dark and wakes on real demand (#305).
-# The hosted-activity section above re-sourced cmd-fleet.sh for its real
+# The hosted-activity section above re-sourced scaler.sh for its real
 # filter, which brought the real scale_exec, queued_wait_since and
 # hosted_activity_since back: the subprocess would run the real tool
 # against the stub limactl and stop nothing, and the demand lookups would

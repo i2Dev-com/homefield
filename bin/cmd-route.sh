@@ -446,7 +446,7 @@ wake_wait_online() {
 # wake or start, not the normal wait for the next one (#342). Sets
 # PENDING_RESTORE to the count (0 when nothing waits); 1 when the file cannot
 # be read, with PENDING_RESTORE empty — the callers say nothing then.
-# shellcheck disable=SC2034  # read by cmd-install.sh's status and cmd-diagnose.sh
+# shellcheck disable=SC2034  # read by cmd-status.sh and cmd-diagnose.sh
 PENDING_RESTORE=""
 pending_restore_count() {
   local url="$1" label repo rhost count=0 owner host
@@ -460,7 +460,7 @@ pending_restore_count() {
     in_scope "$repo" "$owner" || continue
     count=$((count + 1))
   done <"$(autoflip_file)" || return 1
-  # shellcheck disable=SC2034  # read by cmd-install.sh's status and cmd-diagnose.sh
+  # shellcheck disable=SC2034  # read by cmd-status.sh and cmd-diagnose.sh
   PENDING_RESTORE="$count"
   return 0
 }

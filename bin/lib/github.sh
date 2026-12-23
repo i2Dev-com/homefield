@@ -170,9 +170,9 @@ runner_on_github() {
   [ "$rc" = 0 ] || return 2
   while IFS=$'\t' read -r id st busy; do
     if [ "$id" = "$2" ]; then
-      # shellcheck disable=SC2034  # read by cmd-install.sh's status rendering
+      # shellcheck disable=SC2034  # read by cmd-status.sh and others
       RUNNER_GH_STATUS="$st"
-      # shellcheck disable=SC2034  # read by cmd-install.sh
+      # shellcheck disable=SC2034  # read by cmd-diagnose.sh
       RUNNER_GH_BUSY="$busy"
       return 0
     fi
