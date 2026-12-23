@@ -598,6 +598,16 @@ record "the wake offline through every round: no restore, the tick fails" "0/non
   "$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'not online after its wait rounds')"
 record "...the VM the start landed still drops its dark line" "no" \
   "$(grep -q '^homefield-1|' "$RECORDS/scale-dark" 2>/dev/null && echo yes || echo no)"
+# A guest that never gives its runner's identity: six reads, nothing asked of
+# GitHub, and the tick's own message says which of the two waits ran out.
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|1\n' >"$RECORDS/scale-dark"
+: >"$calls"
+rc=0
+# shellcheck disable=SC2329,SC2030  # called by wake_runner_ready; local to the subshell on purpose
+out="$(load_runner_settings() { echo identity-read >>"$calls"; RS_NAME="" RS_URL="" RS_ID=""; }
+  scale_wake_start homefield-1 2>&1)" || rc=$?
+record "the wake cannot read the runner's identity: six reads, no poll, no restore, fails" "6/0/0/nonzero/yes" \
+  "$(called '^identity-read$')/$(called '^wake-poll$')/$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'could not read its runner identity')"
 # Restore the suite's always-online stub for the sections below.
 runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
 
@@ -933,8 +943,8 @@ record "wake-from-zero: an unreadable status blocks the partly-running wake too"
 # The suite stubbed the function above; re-source the real one. The gh
 # stub applies the call's --jq to the canned JSON with the system jq, so
 # the filter itself is what is under test.
-# shellcheck source=bin/cmd-fleet.sh
-. "$ROOT/bin/cmd-fleet.sh"
+# shellcheck source=bin/lib/scaler.sh
+. "$ROOT/bin/lib/scaler.sh"
 GH_MODE="hosted-activity"
 JOBS="$TMP/gh-jobs"
 mkdir -p "$JOBS"
@@ -1153,7 +1163,7 @@ rm -rf "$HOME/.lima/quoted-vm"
 # The stop proved the VM idle (no job for the whole cooldown), so the
 # wake's demand lookups would answer nothing and only burn GitHub's API;
 # the next tick reads the fleet dark and wakes on real demand (#305).
-# The hosted-activity section above re-sourced cmd-fleet.sh for its real
+# The hosted-activity section above re-sourced scaler.sh for its real
 # filter, which brought the real scale_exec, queued_wait_since and
 # hosted_activity_since back: the subprocess would run the real tool
 # against the stub limactl and stop nothing, and the demand lookups would

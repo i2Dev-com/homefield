@@ -752,6 +752,7 @@ run() {
     HOMEFIELD_SCALE_INTERVAL="${HOMEFIELD_SCALE_INTERVAL:-}" HOMEFIELD_SCALE_WAIT="${HOMEFIELD_SCALE_WAIT:-}" \
     HOMEFIELD_SCALE_IDLE="${HOMEFIELD_SCALE_IDLE:-}" HOMEFIELD_SCALE_MAX="${HOMEFIELD_SCALE_MAX:-}" \
     HOMEFIELD_SCALE_ZERO="${HOMEFIELD_SCALE_ZERO:-}" HOMEFIELD_SCALE_TICK_BUDGET="${HOMEFIELD_SCALE_TICK_BUDGET:-}" \
+    HOMEFIELD_WATCH_WAKE_WAIT="${HOMEFIELD_WATCH_WAKE_WAIT:-}" \
     HOMEFIELD_WEBHOOK_TUNNEL="${HOMEFIELD_WEBHOOK_TUNNEL:-}" \
     HOMEFIELD_WEBHOOK_READ_TIMEOUT="${HOMEFIELD_WEBHOOK_READ_TIMEOUT:-}" HOMEFIELD_WEBHOOK_MAX_CONNECTIONS="${HOMEFIELD_WEBHOOK_MAX_CONNECTIONS:-}" \
     HOOK_STUBS="${HOOK_STUBS:-}" \
@@ -814,6 +815,17 @@ record "setup: the secret is 0600" "600" "$(python3 -c 'import os,stat,sys; prin
 record "setup: the config records hostname, port, tunnel" "webhook.example.com/18787/homefield-webhook" \
   "$(grep -h '^hostname=' "$STATE2/route-watcher/webhook/config" | cut -d= -f2)/$(grep -h '^port=' "$STATE2/route-watcher/webhook/config" | cut -d= -f2)/$(grep -h '^tunnel=' "$STATE2/route-watcher/webhook/config" | cut -d= -f2)"
 record "setup: prints the public URL" "yes" "$(has "$out" 'https://webhook.example.com/webhook')"
+# A delivery's tick wakes a dark VM with the same bounded online wait as the
+# watcher's, so its settings reach the receiver too: from the shell, or from
+# the installed route watcher's plist.
+watcher_plist="$HOME/Library/LaunchAgents/com.homefield.route-watcher.plist"
+printf '    <key>HOMEFIELD_WATCH_WAKE_ROUNDS</key>\n    <string>7</string>\n' >"$watcher_plist"
+HOMEFIELD_WATCH_WAKE_WAIT=45
+out="$(run "$STATE2" setup --hostname webhook.example.com --port 18787)"
+record "setup: the wake's online wait is baked in, from the shell or the watcher's plist" "45/7" \
+  "$(sed -n '/HOMEFIELD_WATCH_WAKE_WAIT</{n;s/[^0-9]//g;p;}' "$plist")/$(sed -n '/HOMEFIELD_WATCH_WAKE_ROUNDS</{n;s/[^0-9]//g;p;}' "$plist")"
+unset HOMEFIELD_WATCH_WAKE_WAIT
+rm -f "$watcher_plist"
 HOMEFIELD_WEBHOOK_READ_TIMEOUT=5 HOMEFIELD_WEBHOOK_MAX_CONNECTIONS=8
 out="$(run "$STATE2" setup --hostname webhook.example.com --port 18787)"
 record "setup: the receiver's read deadline and cap are baked into the plist" "yes/yes" \

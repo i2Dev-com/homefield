@@ -506,16 +506,9 @@ route_watcher_needed() {
   return 1
 }
 
-route_watcher_xml_escape() {
-  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
-}
-
 # route_watcher_install: write the LaunchAgent and load it. Idempotent: an
 # existing agent is unloaded and rewritten (an upgrade may have moved the
-# tool or changed the environment it needs). The agent runs the Python helper
-# through /bin/sh, re-resolving python3 from the baked PATH at every start
-# so it survives python3 moving (a brew upgrade), with the PATH it needs
-# for gh and limactl — launchd's own PATH has neither.
+# tool or changed the environment it needs).
 route_watcher_install() {
   local plist dir state_dir log
   command -v python3 >/dev/null 2>&1 || {
@@ -544,81 +537,18 @@ route_watcher_install() {
     echo "homefield: could not create ${dir} or ${state_dir}; the route watcher was not installed" >&2
     return 1
   }
-  local env_xml=""
-  if [ -n "${HOMEFIELD_STATE_DIR:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_STATE_DIR</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_STATE_DIR")</string>"$'\n'
-  fi
-  if [ -n "${LIMA_HOME:-}" ]; then
-    env_xml="${env_xml}    <key>LIMA_HOME</key>"$'\n'"    <string>$(route_watcher_xml_escape "$LIMA_HOME")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_WATCH_SLEEP_BUDGET:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_WATCH_SLEEP_BUDGET</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_SLEEP_BUDGET")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_WATCH_WAKE_WAIT:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_WAIT</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_WAIT")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_WATCH_WAKE_ROUNDS:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_ROUNDS</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_ROUNDS")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_WATCH_WAKE_BACKOFF:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_BACKOFF</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_BACKOFF")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_WATCH_WAKE_BUDGET:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_WATCH_WAKE_BUDGET</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_WATCH_WAKE_BUDGET")</string>"$'\n'
-  fi
-  # The demand scaler's (#291) tuning reaches the agent the same way: the
-  # tick is a child of the helper, and launchd does not inherit a shell's
-  # environment, so every HOMEFIELD_SCALE_* the docs document must be baked
-  # into the plist's own environment block.
-  if [ -n "${HOMEFIELD_SCALE_INTERVAL:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_SCALE_INTERVAL</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_SCALE_INTERVAL")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_SCALE_TICK_BUDGET:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_SCALE_TICK_BUDGET</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_SCALE_TICK_BUDGET")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_SCALE_WAIT:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_SCALE_WAIT</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_SCALE_WAIT")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_SCALE_IDLE:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_SCALE_IDLE</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_SCALE_IDLE")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_SCALE_MAX:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_SCALE_MAX</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_SCALE_MAX")</string>"$'\n'
-  fi
-  if [ -n "${HOMEFIELD_SCALE_ZERO:-}" ]; then
-    env_xml="${env_xml}    <key>HOMEFIELD_SCALE_ZERO</key>"$'\n'"    <string>$(route_watcher_xml_escape "$HOMEFIELD_SCALE_ZERO")</string>"$'\n'
-  fi
-  cat >"$plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.homefield.route-watcher</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/sh</string>
-    <string>-c</string>
-    <string>exec "\$(command -v python3)" "$(route_watcher_xml_escape "$ROOT/bin/route-watcher.py")"</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key>
-    <string>$(route_watcher_xml_escape "$PATH")</string>
-${env_xml}  </dict>
-  <key>StandardOutPath</key>
-  <string>$(route_watcher_xml_escape "$log")</string>
-  <key>StandardErrorPath</key>
-  <string>$(route_watcher_xml_escape "$log")</string>
-</dict>
-</plist>
-EOF
-  launchctl unload -w "$plist" 2>/dev/null || true
-  launchctl load -w "$plist" || {
+  # launchd does not inherit a shell's environment: every variable the helper
+  # and its children (the sleep and wake runs, the scaler's tick) read must be
+  # baked into the plist's own environment block.
+  agent_env_reset
+  # shellcheck disable=SC2086  # a list of names
+  agent_env_from_shell HOMEFIELD_STATE_DIR LIMA_HOME HOMEFIELD_WATCH_SLEEP_BUDGET \
+    HOMEFIELD_WATCH_WAKE_BUDGET $TICK_ENV_VARS
+  launch_agent_write_python "$plist" com.homefield.route-watcher "$log" "$ROOT/bin/route-watcher.py" || {
+    echo "homefield: could not write ${plist}; the route watcher was not installed" >&2
+    return 1
+  }
+  launch_agent_load "$plist" || {
     echo "homefield: could not load the route watcher LaunchAgent ${plist}" >&2
     return 1
   }
@@ -629,9 +559,7 @@ route_watcher_remove() {
   local plist
   plist="$(route_watcher_plist_path)"
   [ -f "$plist" ] || return 0
-  if command -v launchctl >/dev/null 2>&1; then
-    launchctl unload -w "$plist" 2>/dev/null || true
-  fi
+  launch_agent_unload "$plist"
   rm -f "$plist" || { echo "homefield: could not remove ${plist}" >&2; return 1; }
   log "removed the route watcher (${plist})"
   return 0
@@ -830,27 +758,19 @@ route_watch_wake_single() {
   # again before the next sleep — a LaunchAgent restart — does not start a
   # VM the user has since stopped by hand.
   route_watcher_sleep_running_drop "$INSTANCE" || true
-  # The guest answers only once it is up; a boot that is still settling
-  # reads as "could not ask", so the identity read retries before it gives
-  # up (30 s in total, on top of the limactl start that already waited).
-  local identity_ok=0 tries=0
-  while [ "$tries" -lt 6 ]; do
-    load_runner_settings
-    if [ -n "$RS_NAME" ] && [ -n "$RS_URL" ] && [ -n "$RS_ID" ]; then
-      identity_ok=1
-      break
-    fi
-    adopt_nap 5
-    tries=$((tries + 1))
-  done
-  if [ "$identity_ok" != 1 ]; then
-    echo "homefield: could not read VM ${INSTANCE}'s runner identity; its flipped repositories stay hosted until the next start" >&2
-    return 1
-  fi
-  if ! wake_wait_online "$RS_URL" "$RS_ID"; then
-    echo "homefield: VM ${INSTANCE}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))" >&2
-    return 1
-  fi
+  local ready=0
+  wake_runner_ready || ready=$?
+  case "$ready" in
+    0) ;;
+    2)
+      echo "homefield: could not read VM ${INSTANCE}'s runner identity; its flipped repositories stay hosted until the next start" >&2
+      return 1
+      ;;
+    *)
+      echo "homefield: VM ${INSTANCE}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))" >&2
+      return 1
+      ;;
+  esac
   log "VM ${INSTANCE}: the Mac is awake; routing its flipped repositories back to local"
   route_start_restore "$RS_URL" "$RS_NAME"
 }

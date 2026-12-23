@@ -33,6 +33,7 @@ bash tests/preset.sh               # `--preset`: shipped sets, merges, hook copi
 bash tests/guest-scripts.sh        # the vm/guest helpers against fakes
 bash tests/help.sh                 # the help surfaces: `--help`, `help`, `help <command>`
 bash tests/parser-parity.sh        # tools/adopt.py and routing_guard.py read a workflow the same
+bash tests/lock.sh                 # the per-Mac locks: owners, take-over, release
 bash tests/runner-name.sh          # RUNNER_NAME and RUNNER_GROUP validation
 bash tests/start-stop.sh           # `homefield start` and `homefield stop`
 bash tests/status-json.sh          # `homefield status --json`

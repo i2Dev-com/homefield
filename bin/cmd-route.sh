@@ -433,6 +433,29 @@ wake_wait_online() {
   return 1
 }
 
+# wake_runner_ready: what both wake paths (the watcher's wake, the scaler's
+# start from zero) wait for once INSTANCE's VM is up, before they route its
+# flipped repositories back: the runner's identity, then GitHub listing it
+# online — a restore to an offline runner would point jobs at nothing. The
+# guest answers only once it is up; a boot that is still settling reads as
+# "could not ask", so the identity read retries before it gives up (30 s in
+# total, on top of the start that already waited). Leaves the identity in
+# RS_NAME/RS_URL/RS_ID. Returns 2 when it could not be read and 1 when the
+# runner did not come online: the caller says which, in its own words.
+wake_runner_ready() {
+  local tries=0
+  while [ "$tries" -lt 6 ]; do
+    load_runner_settings
+    if [ -n "$RS_NAME" ] && [ -n "$RS_URL" ] && [ -n "$RS_ID" ]; then
+      wake_wait_online "$RS_URL" "$RS_ID"
+      return
+    fi
+    adopt_nap 5
+    tries=$((tries + 1))
+  done
+  return 2
+}
+
 # pending_restore_count <url>: how many autoflip entries wait for the runner
 # at <url> — the repositories the automatic fallback flipped to hosted that
 # no start, wake or tick has brought back yet. Matched by host and
@@ -446,7 +469,7 @@ wake_wait_online() {
 # wake or start, not the normal wait for the next one (#342). Sets
 # PENDING_RESTORE to the count (0 when nothing waits); 1 when the file cannot
 # be read, with PENDING_RESTORE empty — the callers say nothing then.
-# shellcheck disable=SC2034  # read by cmd-install.sh's status and cmd-diagnose.sh
+# shellcheck disable=SC2034  # read by cmd-status.sh and cmd-diagnose.sh
 PENDING_RESTORE=""
 pending_restore_count() {
   local url="$1" label repo rhost count=0 owner host
@@ -460,7 +483,7 @@ pending_restore_count() {
     in_scope "$repo" "$owner" || continue
     count=$((count + 1))
   done <"$(autoflip_file)" || return 1
-  # shellcheck disable=SC2034  # read by cmd-install.sh's status and cmd-diagnose.sh
+  # shellcheck disable=SC2034  # read by cmd-status.sh and cmd-diagnose.sh
   PENDING_RESTORE="$count"
   return 0
 }

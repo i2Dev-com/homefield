@@ -848,7 +848,7 @@ load_runner_settings() {
   RS_ID=""
   # A read at end of input fails, and under `set -e` that ends the command:
   # fewer than three lines must reach the caller's check, not stop here.
-  # shellcheck disable=SC2034  # read by cmd-install.sh's setup lines
+  # shellcheck disable=SC2034  # read by cmd-status.sh, cmd-diagnose.sh and others
   { read -r RS_NAME || true; read -r RS_URL || true; read -r RS_ID || true; } < <(runner_setting agentName gitHubUrl agentId)
 }
 

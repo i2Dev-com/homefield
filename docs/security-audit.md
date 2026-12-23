@@ -17,7 +17,7 @@ audit has been commissioned yet** — independent reviews are welcome via
 | 1 | Every routed job carries the reviewed expression (drift rejected) | [`routing_guard.py`](../routing-guard/routing_guard.py), [`action.yml`](../routing-guard/action.yml), [`tools/adopt.py`](../tools/adopt.py) | `routing-guard/tests/run.sh`, `tests/label-rule.sh`, `tests/adopt.sh` |
 | 2 | Every job's `runs-on` is machine-readable by the scanner | [`routing_guard.py`](../routing-guard/routing_guard.py) | `routing-guard/tests/run.sh`, `tests/parser-parity.sh` |
 | 3 | No host data mounts, no host credentials, verified loopback isolation | [`vm/lima.yaml`](../vm/lima.yaml), [`bin/lib/vm.sh`](../bin/lib/vm.sh), [`vm/guest/homefield-mount-count`](../vm/guest/homefield-mount-count) | `tests/loopback-probe.sh`, `tests/guest-scripts.sh`, `tests/setup.sh`, `tests/diagnose.sh` |
-| 4 | Tokens never appear on a command line (`stdin` / preserved env only) | [`bin/lib/vm.sh`](../bin/lib/vm.sh), [`bin/cmd-install.sh`](../bin/cmd-install.sh), [`vm/provision.sh`](../vm/provision.sh) | `tests/provision-recovery.sh`, `tests/uninstall.sh`, `tests/reset.sh` |
+| 4 | Tokens never appear on a command line (`stdin` / preserved env only) | [`bin/lib/vm.sh`](../bin/lib/vm.sh), [`bin/cmd-install.sh`](../bin/cmd-install.sh), [`bin/cmd-ephemeral.sh`](../bin/cmd-ephemeral.sh), [`vm/provision.sh`](../vm/provision.sh) | `tests/provision-recovery.sh`, `tests/uninstall.sh`, `tests/reset.sh` |
 
 ### 1. Every routed job carries the reviewed expression
 
