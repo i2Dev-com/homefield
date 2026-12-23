@@ -101,6 +101,8 @@ chmod u+w "$work/ro"
 # Eight contenders over a dead owner's lock, each a homefield command: the
 # critical section is a mkdir that fails if two are ever inside it. Repeated,
 # since what is under test is a race.
+# The command line carries an argument, as a real one always does: Linux's ps
+# drops a trailing space, and an owner it hides from the check is stolen from.
 rounds=10
 : >"$work/entered"
 for _ in $(seq "$rounds"); do
@@ -113,7 +115,7 @@ for _ in $(seq "$rounds"); do
       echo in >>"$3/entered"
       /bin/sleep 0.01
       rmdir "$3/inside" 2>/dev/null
-      lock_release "$2"' _ "$ROOT/bin/lib/lock.sh" "$lock" "$work" "/opt/bin/homefield " &
+      lock_release "$2"' _ "$ROOT/bin/lib/lock.sh" "$lock" "$work" "/opt/bin/homefield fleet" &
     pids="$pids $!"
   done
   for pid in $pids; do wait "$pid"; done
