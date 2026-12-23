@@ -1329,36 +1329,24 @@ scale_wake() {
 # start and fails the tick: the VM is up and taking jobs, and the run says
 # so loudly.
 scale_wake_start() {
-  local name="$1" identity_ok=0 tries=0
+  local name="$1" ready=0
   if ! scale_exec start --instance "$name"; then
     echo "homefield: fleet watch: could not start ${name} (log above); the fleet stays dark" >&2
     return 1
   fi
   INSTANCE="$name"
-  # The guest answers only once it is up; a boot that is still settling
-  # reads as "could not ask", so the identity read retries before it gives
-  # up (30 s in total, on top of the start that already waited).
-  while [ "$tries" -lt 6 ]; do
-    load_runner_settings
-    if [ -n "$RS_NAME" ] && [ -n "$RS_URL" ] && [ -n "$RS_ID" ]; then
-      identity_ok=1
-      break
-    fi
-    adopt_nap 5
-    tries=$((tries + 1))
-  done
-  if [ "$identity_ok" != 1 ]; then
-    echo "homefield: fleet watch: started ${name} but could not read its runner identity; its flipped repositories stay hosted until the next start" >&2
-    return 1
-  fi
-  # The online wait is the watcher's wake pattern, shared with the
-  # sleep/wake watcher: bounded rounds with a backoff between them
-  # (wake_wait_online), so one slow boot does not spend the whole wake on a
-  # single wait (#342).
-  if ! wake_wait_online "$RS_URL" "$RS_ID"; then
-    echo "homefield: fleet watch: ${name}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start" >&2
-    return 1
-  fi
+  wake_runner_ready || ready=$?
+  case "$ready" in
+    0) ;;
+    2)
+      echo "homefield: fleet watch: started ${name} but could not read its runner identity; its flipped repositories stay hosted until the next start" >&2
+      return 1
+      ;;
+    *)
+      echo "homefield: fleet watch: ${name}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start" >&2
+      return 1
+      ;;
+  esac
   log "fleet watch: started ${name} from zero; routing its flipped repositories back to local"
   route_start_restore "$RS_URL" "$RS_NAME"
 }

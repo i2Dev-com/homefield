@@ -759,27 +759,19 @@ route_watch_wake_single() {
   # again before the next sleep — a LaunchAgent restart — does not start a
   # VM the user has since stopped by hand.
   route_watcher_sleep_running_drop "$INSTANCE" || true
-  # The guest answers only once it is up; a boot that is still settling
-  # reads as "could not ask", so the identity read retries before it gives
-  # up (30 s in total, on top of the limactl start that already waited).
-  local identity_ok=0 tries=0
-  while [ "$tries" -lt 6 ]; do
-    load_runner_settings
-    if [ -n "$RS_NAME" ] && [ -n "$RS_URL" ] && [ -n "$RS_ID" ]; then
-      identity_ok=1
-      break
-    fi
-    adopt_nap 5
-    tries=$((tries + 1))
-  done
-  if [ "$identity_ok" != 1 ]; then
-    echo "homefield: could not read VM ${INSTANCE}'s runner identity; its flipped repositories stay hosted until the next start" >&2
-    return 1
-  fi
-  if ! wake_wait_online "$RS_URL" "$RS_ID"; then
-    echo "homefield: VM ${INSTANCE}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))" >&2
-    return 1
-  fi
+  local ready=0
+  wake_runner_ready || ready=$?
+  case "$ready" in
+    0) ;;
+    2)
+      echo "homefield: could not read VM ${INSTANCE}'s runner identity; its flipped repositories stay hosted until the next start" >&2
+      return 1
+      ;;
+    *)
+      echo "homefield: VM ${INSTANCE}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))" >&2
+      return 1
+      ;;
+  esac
   log "VM ${INSTANCE}: the Mac is awake; routing its flipped repositories back to local"
   route_start_restore "$RS_URL" "$RS_NAME"
 }

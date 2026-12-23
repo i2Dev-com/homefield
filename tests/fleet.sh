@@ -598,6 +598,14 @@ record "the wake offline through every round: no restore, the tick fails" "0/non
   "$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'not online after its wait rounds')"
 record "...the VM the start landed still drops its dark line" "no" \
   "$(grep -q '^homefield-1|' "$RECORDS/scale-dark" 2>/dev/null && echo yes || echo no)"
+# A guest that never gives its runner's identity: six reads, nothing asked of
+# GitHub, and the tick's own message says which of the two waits ran out.
+printf 'homefield-1|https://github.com/org/repo|homefield-ci|1\n' >"$RECORDS/scale-dark"
+: >"$calls"
+rc=0; out="$(load_runner_settings() { echo identity-read >>"$calls"; RS_NAME="" RS_URL="" RS_ID=""; }
+  scale_wake_start homefield-1 2>&1)" || rc=$?
+record "the wake cannot read the runner's identity: six reads, no poll, no restore, fails" "6/0/0/nonzero/yes" \
+  "$(called '^identity-read$')/$(called '^wake-poll$')/$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'could not read its runner identity')"
 # Restore the suite's always-online stub for the sections below.
 runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
 
