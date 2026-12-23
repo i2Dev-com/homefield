@@ -3,12 +3,13 @@
 # schedule write, load and unload their plists here. Each command keeps its own
 # plist path, label, environment and messages.
 
-# The demand scaler's tuning. A tick is the same tick whether the route
+# What a demand scaler's tick reads: the online wait of its wake from zero, and
+# its own tuning. A tick is the same tick whether the route
 # watcher's loop or a webhook delivery starts it, so both agents bake this one
 # list: launchd does not inherit a shell's environment, and a variable baked
 # into one agent only would give the two different policies.
 # shellcheck disable=SC2034  # read by cmd-routewatch.sh and cmd-webhook.sh
-SCALE_ENV_VARS="HOMEFIELD_SCALE_INTERVAL HOMEFIELD_SCALE_TICK_BUDGET HOMEFIELD_SCALE_WAIT HOMEFIELD_SCALE_IDLE HOMEFIELD_SCALE_MAX HOMEFIELD_SCALE_ZERO"
+TICK_ENV_VARS="HOMEFIELD_WATCH_WAKE_WAIT HOMEFIELD_WATCH_WAKE_ROUNDS HOMEFIELD_WATCH_WAKE_BACKOFF HOMEFIELD_SCALE_INTERVAL HOMEFIELD_SCALE_TICK_BUDGET HOMEFIELD_SCALE_WAIT HOMEFIELD_SCALE_IDLE HOMEFIELD_SCALE_MAX HOMEFIELD_SCALE_ZERO"
 
 xml_escape() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'

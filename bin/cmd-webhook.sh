@@ -264,13 +264,13 @@ webhook_agent_install() {
   done
   # The scaler's tuning reaches this agent the same way it reaches the
   # route watcher's: a webhook-triggered tick is the same tick, and an
-  # operator's fleet cap, idle cooldown or scale-to-zero switch must bind
+  # operator's fleet cap, idle cooldown, scale-to-zero switch or wake wait must bind
   # it too, or deliveries would scale with the defaults while the
   # periodic ticks enforce the configured policy. A setting the shell
   # does not carry is read back from the installed route watcher's plist
   # (install/upgrade --auto-route baked it there), so a webhook setup in
   # a plain shell still inherits the policy the fleet runs under.
-  for env_var in $SCALE_ENV_VARS; do
+  for env_var in $TICK_ENV_VARS; do
     env_val="${!env_var:-}"
     [ -n "$env_val" ] || env_val="$(plist_env "$(route_watcher_plist_path)" "$env_var")"
     agent_env_add "$env_var" "$env_val"
