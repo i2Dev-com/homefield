@@ -612,9 +612,7 @@ reset_tool_agents() {
     esac
     [ -f "$plist" ] || continue
     grep -qF -- "$needle" "$plist" || continue
-    if command -v launchctl >/dev/null 2>&1; then
-      launchctl unload -w "$plist" 2>/dev/null || true
-    fi
+    launch_agent_unload "$plist"
     if rm -f "$plist"; then
       rep "${label} LaunchAgent (${plist}): removed, it ran the tool that was deleted"
     else

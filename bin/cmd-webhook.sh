@@ -67,17 +67,6 @@ webhook_config_get() {
   printf '%s' "${lines%%$'\n'*}"
 }
 
-# plist_env <plist> <key>: the value the plist bakes for an environment
-# key, or nothing when it does not. A refresh (upgrade --auto-route calls
-# webhook_agent_install again) must not drop a setting the setup baked and
-# this shell does not carry: a lost tunnel name or state dir would
-# silently point the receiver somewhere else.
-plist_env() {
-  [ -f "$1" ] || return 0
-  sed -n "/<key>$2<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" "$1" |
-    sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
-}
-
 # webhook_port_free <port>: 0 when nothing is listening on the loopback port.
 webhook_port_free() {
   python3 - "$1" <<'PY'
@@ -243,14 +232,14 @@ webhook_agent_install() {
     echo "homefield: could not create ${dir} or $(webhook_dir); the receiver was not installed" >&2
     return 1
   }
-  local env_xml=""
+  agent_env_reset
   # launchd does not inherit a shell's environment: every variable the
   # receiver and its tick child read must be baked into the plist's own
   # environment block (the same rule the route watcher follows). The port
   # is always baked: an explicit --port must reach the receiver, whose own
   # default (8787) would otherwise disagree with the config file status
   # reads back.
-  env_xml="${env_xml}    <key>HOMEFIELD_WEBHOOK_PORT</key>"$'\n'"    <string>$(route_watcher_xml_escape "$port")</string>"$'\n'
+  agent_env_add HOMEFIELD_WEBHOOK_PORT "$port"
   # Everything else comes from this shell, or — on a refresh only — from
   # what the installation already records: the tunnel from the setup's
   # config (written just before this install runs, and the name the DNS
@@ -271,7 +260,7 @@ webhook_agent_install() {
     if [ -z "$env_val" ] && [ -n "$refresh" ]; then
       env_val="$(plist_env "$plist" "$env_var")"
     fi
-    [ -n "$env_val" ] && env_xml="${env_xml}    <key>$env_var</key>"$'\n'"    <string>$(route_watcher_xml_escape "$env_val")</string>"$'\n'
+    agent_env_add "$env_var" "$env_val"
   done
   # The scaler's tuning reaches this agent the same way it reaches the
   # route watcher's: a webhook-triggered tick is the same tick, and an
@@ -281,45 +270,16 @@ webhook_agent_install() {
   # does not carry is read back from the installed route watcher's plist
   # (install/upgrade --auto-route baked it there), so a webhook setup in
   # a plain shell still inherits the policy the fleet runs under.
-  local scale_var scale_val
-  for scale_var in HOMEFIELD_SCALE_INTERVAL HOMEFIELD_SCALE_WAIT HOMEFIELD_SCALE_IDLE HOMEFIELD_SCALE_MAX HOMEFIELD_SCALE_ZERO HOMEFIELD_SCALE_TICK_BUDGET; do
-    scale_val="${!scale_var:-}"
-    if [ -z "$scale_val" ] && [ -f "$(route_watcher_plist_path)" ]; then
-      scale_val="$(sed -n "/<key>$scale_var<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" "$(route_watcher_plist_path)")"
-    fi
-    [ -n "$scale_val" ] && env_xml="${env_xml}    <key>$scale_var</key>"$'\n'"    <string>$(route_watcher_xml_escape "$scale_val")</string>"$'\n'
+  for env_var in $SCALE_ENV_VARS; do
+    env_val="${!env_var:-}"
+    [ -n "$env_val" ] || env_val="$(plist_env "$(route_watcher_plist_path)" "$env_var")"
+    agent_env_add "$env_var" "$env_val"
   done
-  cat >"$plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.homefield.webhook</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/sh</string>
-    <string>-c</string>
-    <string>exec "\$(command -v python3)" "$(route_watcher_xml_escape "$ROOT/bin/webhook-receiver.py")"</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key>
-    <string>$(route_watcher_xml_escape "$PATH")</string>
-${env_xml}  </dict>
-  <key>StandardOutPath</key>
-  <string>$(route_watcher_xml_escape "$log")</string>
-  <key>StandardErrorPath</key>
-  <string>$(route_watcher_xml_escape "$log")</string>
-</dict>
-</plist>
-EOF
-  launchctl unload -w "$plist" 2>/dev/null || true
-  launchctl load -w "$plist" || {
+  launch_agent_write_python "$plist" com.homefield.webhook "$log" "$ROOT/bin/webhook-receiver.py" || {
+    echo "homefield: could not write ${plist}; the receiver was not installed" >&2
+    return 1
+  }
+  launch_agent_load "$plist" || {
     echo "homefield: could not load the webhook receiver LaunchAgent ${plist}" >&2
     return 1
   }
@@ -466,7 +426,7 @@ webhook_remove() {
   local plist
   plist="$(webhook_plist_path)"
   if [ -f "$plist" ]; then
-    launchctl unload -w "$plist" 2>/dev/null || true
+    launch_agent_unload "$plist"
     rm -f "$plist"
     log "removed the webhook receiver agent"
   else

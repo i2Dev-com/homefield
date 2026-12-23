@@ -82,8 +82,7 @@ update_daemons_reload() {
     esac
     [ -f "$plist" ] || continue
     launchctl list "$label" >/dev/null 2>&1 || continue
-    launchctl unload -w "$plist" 2>/dev/null || true
-    if launchctl load -w "$plist"; then
+    if launch_agent_load "$plist"; then
       log "reloaded the ${label} LaunchAgent"
     else
       echo "homefield: update: could not reload the ${label} LaunchAgent; it keeps the pre-update code until its next restart" >&2
@@ -462,10 +461,6 @@ update_plist_path() {
   printf '%s/com.homefield.update.plist' "${HOMEFIELD_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 }
 
-update_xml_escape() {
-  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
-}
-
 update_schedule() {
   local action="$1" plist dir state_dir interval auto_mode minor_val
   plist="$(update_plist_path)"
@@ -485,59 +480,23 @@ update_schedule() {
       dir="$(dirname "$plist")"
       state_dir="$(update_state_dir)"
       mkdir -p "$dir" "$state_dir"
-      local inst_xml="" env_xml=""
-      if [ "$EXPLICIT_INSTANCE" = 1 ]; then
-        inst_xml="    <string>--instance</string>"$'\n'"    <string>$(update_xml_escape "$INSTANCE")</string>"$'\n'
-      fi
-      if [ -n "${HOMEFIELD_STATE_DIR:-}" ]; then
-        env_xml="${env_xml}    <key>HOMEFIELD_STATE_DIR</key>"$'\n'"    <string>$(update_xml_escape "$HOMEFIELD_STATE_DIR")</string>"$'\n'
-      fi
-      if [ -n "${LIMA_HOME:-}" ]; then
-        env_xml="${env_xml}    <key>LIMA_HOME</key>"$'\n'"    <string>$(update_xml_escape "$LIMA_HOME")</string>"$'\n'
-      fi
-      cat >"$plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.homefield.update</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$(update_xml_escape "$ROOT/bin/homefield")</string>
-${inst_xml}    <string>update</string>
-    <string>--auto</string>
-  </array>
-  <key>StartInterval</key>
-  <integer>${interval}</integer>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key>
-    <string>$(update_xml_escape "$PATH")</string>
-    <key>HOMEFIELD_AUTO_UPDATE</key>
-    <string>${auto_mode}</string>
-    <key>HOMEFIELD_UPDATE_INTERVAL</key>
-    <string>${interval}</string>
-    <key>HOMEFIELD_AUTO_UPDATE_MINOR</key>
-    <string>$(update_xml_escape "$minor_val")</string>
-${env_xml}  </dict>
-  <key>StandardOutPath</key>
-  <string>$(update_xml_escape "$state_dir/update.log")</string>
-  <key>StandardErrorPath</key>
-  <string>$(update_xml_escape "$state_dir/update.log")</string>
-</dict>
-</plist>
-EOF
+      local -a args=("$ROOT/bin/homefield")
+      [ "$EXPLICIT_INSTANCE" != 1 ] || args+=(--instance "$INSTANCE")
+      args+=(update --auto)
+      agent_env_reset
+      agent_env_add HOMEFIELD_AUTO_UPDATE "$auto_mode"
+      agent_env_add HOMEFIELD_UPDATE_INTERVAL "$interval"
+      agent_env_add HOMEFIELD_AUTO_UPDATE_MINOR "$minor_val"
+      agent_env_from_shell HOMEFIELD_STATE_DIR LIMA_HOME
+      launch_agent_write "$plist" com.homefield.update "$state_dir/update.log" "$interval" "${args[@]}" ||
+        die "update: could not write ${plist}"
       command -v launchctl >/dev/null 2>&1 || die "update: launchctl is required to install a macOS schedule"
-      launchctl unload -w "$plist" 2>/dev/null || true
-      launchctl load -w "$plist" || die "update: could not load LaunchAgent ${plist}"
+      launch_agent_load "$plist" || die "update: could not load LaunchAgent ${plist}"
       log "installed update schedule (${plist}, interval=${interval}s, mode=${auto_mode})"
       ;;
     remove)
       if [ -f "$plist" ]; then
-        if command -v launchctl >/dev/null 2>&1; then
-          launchctl unload -w "$plist" 2>/dev/null || true
-        fi
+        launch_agent_unload "$plist"
         rm -f "$plist"
         log "removed update schedule (${plist})"
       else
