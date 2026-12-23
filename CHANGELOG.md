@@ -207,8 +207,9 @@ today.
   longer end up both holding it; a live lock owner whose command line cannot
   be read keeps the lock instead of losing it; and a webhook-triggered
   scaler tick follows the `HOMEFIELD_WATCH_WAKE_WAIT`, `_ROUNDS` and
-  `_BACKOFF` settings the periodic ticks follow (re-run `webhook setup` or
-  `upgrade --auto-route` to bake them in).
+  `_BACKOFF` settings the periodic ticks follow (re-run `webhook setup` to
+  pick them up from the route watcher's agent; `upgrade --auto-route` bakes
+  what its own shell sets).
 
 ## v0.6.1 (2026-12-01)
 
