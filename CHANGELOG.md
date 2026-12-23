@@ -18,7 +18,9 @@ online and left the flipped repositories hosted until the next start
 (#333), twelve audit bugs across the tool, `adopt`, `prefetch`,
 `provision.sh` and the Python helpers (#334), the auto-update rollback
 loop a missing route watcher caused (#361), and closed CI's lint gaps,
-relocated the tap release helper and completed the help text (#335). Every
+relocated the tap release helper and completed the help text (#335), and
+gave the tool one implementation each of its locks, LaunchAgents and wake
+wait (#336). Every
 change is compatible:
 the scaler creates spares it previously
 refused for good primaries (hooks the recorded presets explain), skips
@@ -192,6 +194,21 @@ today.
   subcommand reference and `--help` lists `re-register`, `update` and
   `webhook`. None of it touches the routing guard, its expression or its
   defaults.
+
+- Changed: the host tool's shared primitives live in one place each (#336).
+  The scaler's lock and preflight's image-cache lock are `bin/lib/lock.sh`,
+  the three LaunchAgents' plists and load/unload are `bin/lib/launchd.sh`,
+  and the watcher's and the scaler's wakes share one wait for the runner;
+  `cmd-fleet.sh` and `cmd-install.sh` are split (`lib/scaler.sh`,
+  `cmd-status.sh`, `cmd-ephemeral.sh`) with no change to any command.
+- Fixed, found on the way (#336): `preflight --prefetch` no longer waits
+  30 s and skips the download because a killed pre-fetch's pid now belongs to
+  an unrelated process; two commands taking over the same dead lock can no
+  longer end up both holding it; a live lock owner whose command line cannot
+  be read keeps the lock instead of losing it; and a webhook-triggered
+  scaler tick follows the `HOMEFIELD_WATCH_WAKE_WAIT`, `_ROUNDS` and
+  `_BACKOFF` settings the periodic ticks follow (re-run `webhook setup` or
+  `upgrade --auto-route` to bake them in).
 
 ## v0.6.1 (2026-12-01)
 
