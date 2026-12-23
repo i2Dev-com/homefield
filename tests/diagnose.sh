@@ -60,6 +60,8 @@ case "$1" in
             exec sh -c "$script" sh "$FAKE_ROOT$5"
             ;;
           *extra-packages*) printf '%s' "${GUEST_PKGS-}" ;;
+          *'getent ahostsv4'*) [ -z "${DNS_FAIL:-}" ] || exit 1; exec sh -c "$script" sh "$5" ;;
+          *50-homefield.conf*) printf '%s' "${GUEST_DNS-}" ;;
           *node20*) echo "${NPM_OUT:-ok}" ;;
           *) echo "limactl stub: unexpected sh -c: $script" >&2; exit 99 ;;
         esac
@@ -150,7 +152,16 @@ cat >"$stubs/mount" <<'EOF'
 [ -z "${MOUNT_FAIL:-}" ] || { echo "mount: cannot read /proc/mounts" >&2; exit 1; }
 printf '%s\n' "${MOUNT_OUT:-proc on /proc type proc (rw)}"
 EOF
-chmod +x "$stubs/limactl" "$stubs/gh" "$stubs/python3" "$stubs/brew" "$stubs/uname" "$stubs/sw_vers" "$stubs/mount" "$stubs/launchctl"
+# getent ahostsv4 <name>: DNS_<first label> is what it prints for a name.
+cat >"$stubs/getent" <<'EOF'
+#!/bin/sh
+case "$2" in
+  example.com) printf '%b' "${DNS_example-104.20.23.154 STREAM\n}" ;;
+  github.com) printf '%b' "${DNS_github-140.82.112.3 STREAM\n}" ;;
+esac
+EOF
+printf '#!/bin/sh\nshift\nexec "$@"\n' >"$stubs/timeout"
+chmod +x "$stubs/getent" "$stubs/timeout" "$stubs/limactl" "$stubs/gh" "$stubs/python3" "$stubs/brew" "$stubs/uname" "$stubs/sw_vers" "$stubs/mount" "$stubs/launchctl"
 
 
 # guest [registered|unregistered] [SEES_USERS]: the guest's file system under
@@ -289,6 +300,23 @@ diag "${healthy[@]}" NPM_OUT=garbage --
 record "the npm probe gives no answer: unknown, exits 1" "1/yes" "$rc/$(has "$out" '  - npm: unknown')"
 diag "${healthy[@]}" GUEST_PKGS= --
 record "no extra packages: none" "yes" "$(has "$out" '  - Extra packages: none')"
+diag "${healthy[@]}" --
+record "DNS answers: ok, through the Mac's resolver" "0/yes" "$rc/$(has "$out" "  - DNS: ok (the Mac's resolver)")"
+diag "${healthy[@]}" GUEST_DNS='1.1.1.1 8.8.8.8' --
+record "...or through the servers --dns set" "0/yes" "$rc/$(has "$out" '  - DNS: ok (1.1.1.1 8.8.8.8)')"
+# #345: a router answering NXDOMAIN for example.com. A note, exit 0: an
+# update's own diagnose must not roll back over the network's resolver (#361).
+diag "${healthy[@]}" DNS_example= --
+record "a public name is filtered: a note naming --dns, still exit 0" "0/yes/yes/no" \
+  "$rc/$(has "$out" '  - DNS: filtered')/$(has "$out" 'upgrade --instance homefield --dns "<ip> <ip>"')/$(has "$out" 'problem found')"
+diag "${healthy[@]}" DNS_example='0.0.0.0 STREAM\n' --
+record "...answered with a blocker's 0.0.0.0: filtered too" "0/yes" "$rc/$(has "$out" '  - DNS: filtered')"
+diag "${healthy[@]}" DNS_example= DNS_github= --
+record "no name resolves: down, a note" "0/yes/yes" "$rc/$(has "$out" '  - DNS: down')/$(has "$out" 'answers neither github.com nor example.com')"
+diag "${healthy[@]}" DNS_github= --
+record "only GitHub does not resolve: no-github, never ok" "0/yes/yes" "$rc/$(has "$out" '  - DNS: no-github')/$(has "$out" 'answers example.com but not github.com')"
+diag "${healthy[@]}" DNS_FAIL=1 --
+record "the VM does not answer the DNS check: unknown, a note" "0/yes" "$rc/$(has "$out" '  - DNS: unknown')"
 rm -f "$root/opt/actions-runner/.provisioned-version"
 diag "${healthy[@]}" --
 record "no version file: unknown, as status says" "yes" "$(has "$out" '  - Version: unknown')"
@@ -444,6 +472,11 @@ else
   record "...the group and its repositories" "organization/checked/homefield-ci/selected/False/['acme/app', 'acme/web']" \
     "$(parse 'import json,sys; g=json.load(sys.stdin)["github"]; print(g["scope"], g["group"]["state"], g["group"]["name"], g["group"]["visibility"], g["group"]["allows_public"], g["group"]["repositories"], sep="/")')"
   record "...the six prerequisites, all ok" "6/ok" "$(parse 'import json,sys; p=json.load(sys.stdin)["prerequisites"]; print(len(p), "/".join(sorted({x["status"] for x in p})), sep="/")')"
+
+  record "...DNS: ok, no servers of its own" "ok/[]" "$(parse 'import json,sys; d=json.load(sys.stdin)["vm"]["dns"]; print(d["state"], d["servers"], sep="/")')"
+  diag "${healthy[@]}" DNS_example= GUEST_DNS='1.1.1.1 8.8.8.8' -- --json
+  record "filtered DNS: healthy stays true, one warning" "0/True/filtered/['1.1.1.1', '8.8.8.8']/1" \
+    "$rc/$(parse 'import json,sys; d=json.load(sys.stdin); print(d["healthy"], d["vm"]["dns"]["state"], d["vm"]["dns"]["servers"], len(d["warnings"]), sep="/")')"
 
   diag "${healthy[@]}" GH_RUNNERS='42\tonline\tfalse\n' GH_REPOS='' -- --json
   record "an empty group: healthy, an empty list, the hint" "True/[]/1" "$(parse 'import json,sys; d=json.load(sys.stdin); print(d["healthy"], d["github"]["group"]["repositories"], len(d["hints"]), sep="/")')"

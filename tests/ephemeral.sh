@@ -834,6 +834,8 @@ runner_back() { :; }
 runner_on_github() { return 0; }
 runner_setting() { echo "https://github.com/acme"; echo "41"; echo "test-mac-homefield"; }
 run_provision() { shift; echo "run_provision:$*" >>"$CALLS"; }
+# The servers the working VM ends up with.
+runner_dns() { printf '%s' "${STUB_DNS:-}"; }
 "$@"
 EOF
 uprun() {
@@ -845,6 +847,7 @@ uprun() {
     CALLS="$CALLS" \
     HOMEFIELD_STATE_DIR="$WORK/state" \
     STUB_BASE_PRESENT="${STUB_BASE_PRESENT:-0}" \
+    STUB_DNS="${STUB_DNS:-}" \
     bash "$UP_HARNESS" "$@" 2>&1 </dev/null)"
   rc=$?
 }
@@ -943,6 +946,42 @@ wp_line="$(grep -n 'run_provision:' "$CALLS" | cut -d: -f1 | head -1)"
 bp_line="$(grep -n 'run_provision:RUNNER_PREPARE_ONLY=1' "$CALLS" | cut -d: -f1 | head -1)"
 record "...the working VM is provisioned before the base, and the base is not re-registered" "yes/no" \
   "$([ -n "$wp_line" ] && [ -n "$bp_line" ] && [ "$wp_line" -lt "$bp_line" ] && echo yes || echo no)/$(has "$calls" "cmd=re-register")"
+
+# 35b2. --dns reaches the working VM and the base alike (#345): a base left on
+# the old resolver would undo the setting at the next reset.
+printf 'ephemeral=1\nreset_vm=1\n' >"$WORK/state/homefield.state"
+mkbase
+STUB_DNS="1.1.1.1 8.8.8.8" STUB_BASE_PRESENT=1 uprun cmd_upgrade --dns "1.1.1.1 8.8.8.8"
+record "upgrade --dns on a reset VM: the VM and its base get the servers" "0/2/1" \
+  "$rc/$(grep -c '^run_provision:.*RUNNER_DNS=1.1.1.1 8.8.8.8' "$CALLS")/$(grep -c '^run_provision:RUNNER_PREPARE_ONLY=1.*RUNNER_DNS=1.1.1.1 8.8.8.8' "$CALLS")"
+STUB_DNS="1.1.1.1" STUB_BASE_PRESENT=1 uprun cmd_upgrade
+record "a later plain upgrade: the base gets the servers the VM already has" "0/1" \
+  "$rc/$(grep -c '^run_provision:RUNNER_PREPARE_ONLY=1.*RUNNER_DNS=1.1.1.1$' "$CALLS")"
+: >"$WORK/state/homefield.state"
+uprun cmd_upgrade --dns ""
+record "upgrade --dns '': passed on as empty, which clears it" "0/1" "$rc/$(grep -c '^run_provision:.*RUNNER_DNS=$' "$CALLS")"
+uprun cmd_upgrade
+record "upgrade without --dns: nothing passed, so the VM keeps its servers" "0/0" "$rc/$(grep -c RUNNER_DNS "$CALLS")"
+uprun cmd_upgrade --dns dns.example.com
+record "upgrade --dns with a name: refused before the runner is stopped" "nonzero/yes/0" \
+  "$(nonzero "$rc")/$(has "$out" "--dns takes IP addresses separated by spaces, got: dns.example.com")/$(grep -cE 'run_provision|stop' "$CALLS")"
+: >"$WORK/state/homefield.state"
+hrun cmd_install --url https://github.com/acme --org --ephemeral --reset-vm --dns "1.1.1.1 2606:4700::1111"
+record "install --reset-vm --dns: set once, with the scope and no token, before the base is cloned" "0/1/yes" \
+  "$rc/$(grep -c RUNNER_DNS "$CALLS")/$(awk '/cmd=set-dns:input=:env=RUNNER_URL=https:\/\/github.com\/acme RUNNER_DNS=1.1.1.1 2606:4700::1111$/{a=1} /clone/{print a?"yes":"no"; exit}' "$CALLS")"
+: >"$WORK/state/homefield.state"
+STUB_PROV_FAIL=1 hrun cmd_install --url https://github.com/acme --org --dns "1.1.1.1"
+record "install --dns with servers that do not work: no token, not recorded as registered, so it can run again" "nonzero/yes/0/no" \
+  "$(nonzero "$rc")/$(has "$out" "nothing was registered")/$(grep -c get_token "$CALLS")/$(has "$(cat "$WORK/state/homefield.state")" ever_registered)"
+: >"$WORK/state/homefield.state"
+hrun cmd_install --url https://github.com/acme --org --dns "1.1.1.1,8.8.8.8"
+record "install --dns with a comma list: refused before anything is created" "nonzero/yes/0" \
+  "$(nonzero "$rc")/$(has "$out" "--dns takes IP addresses")/$(grep -cE 'limactl:create|run_provision' "$CALLS")"
+# What --dns takes, checked on the Mac before anything is touched.
+# shellcheck disable=SC2016  # the -c script is expanded by the bash it runs in
+dns_ok() { env -i HOME="$WORK/home" PATH="$STUBS" REPO_ROOT="$REPO_ROOT" HOMEFIELD_SOURCE_ONLY=1 bash -c '. "$REPO_ROOT/bin/homefield"; for a in "$@"; do if ip_address "$a"; then printf y; else printf n; fi; done' _ "$@"; }
+record "addresses: IPv4 and IPv6 forms accepted" "yyyyyy" "$(dns_ok 1.1.1.1 255.255.255.255 2606:4700::1111 ::1 fe80:: 1:2:3:4:5:6:7:8)"
+record "addresses: typos refused" "nnnnnnnn" "$(dns_ok 1.1.1.999 1.1.1 01.1.1.1 1:2 1::2::3 1:2:3:4:5:6:7:8:9 12345::1 :1)"
 
 # 35c. upgrade --reset-vm with a base: the switch turning on still upgrades
 # the base (the early check validates it, the tail upgrades it)

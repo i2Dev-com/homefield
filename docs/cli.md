@@ -109,7 +109,8 @@ produce, and print nothing else on stdout.
           "runner": {"name": "my-mac-homefield", "id": "42", "url": "https://github.com/acme"},
           "on_github": {"state": "listed", "status": "online", "busy": false, "detail": null},
           "service": {"state": "running", "unit": "actions.runner.acme.test.service"},
-          "version": "2.338.0", "extra_packages": ["libpq-dev"], "npm": "ok"},
+          "version": "2.338.0", "extra_packages": ["libpq-dev"], "npm": "ok",
+          "dns": {"state": "ok", "servers": []}},
   "github": {"scope": "https://github.com/acme",
               "group": {"state": "checked", "name": "homefield-ci", "id": "7",
                          "visibility": "selected", "allows_public": false,
@@ -128,6 +129,12 @@ produce, and print nothing else on stdout.
   "hints": []
 }
 ```
+
+`vm.dns.state` is `ok`, `filtered` (the GitHub host resolves in the VM,
+`example.com` does not), `no-github` (the other way round), `down` (neither
+does), `unknown` or `skipped`; all but `ok` and `skipped` are warnings, not problems. `servers` lists
+what `--dns` set, and is empty when the VM uses the Mac's resolver
+([DNS in the VM](runbook.md#dns-in-the-vm)).
 
 `ephemeral` is present only for an `--ephemeral` instance: the saved reset
 switch and both error records (the reset's and the registration's, `null`

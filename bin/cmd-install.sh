@@ -737,7 +737,41 @@ preset_saved_drops() {
   printf '%s' "$drops"
 }
 
+# ip_address <text>: whether it is an IPv4 or IPv6 address. Pure bash: python3
+# is not a given on the Mac.
+ip_address() {
+  local octet part parts=() n=0 h='[0-9A-Fa-f]{1,4}'
+  if [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    for octet in "${BASH_REMATCH[@]:1}"; do
+      [[ "$octet" =~ ^(0|[1-9][0-9]{0,2})$ ]] && [ "$octet" -le 255 ] || return 1
+    done
+    return 0
+  fi
+  [[ "$1" =~ ^(${h}(:${h})*)?(::)?(${h}(:${h})*)?$ ]] || return 1
+  IFS=: read -ra parts <<<"$1"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    [ -z "$part" ] || n=$((n + 1))
+  done
+  case "$1" in
+    *::*) [ "$n" -le 7 ] ;;
+    *) [ "$n" = 8 ] ;;
+  esac
+}
+
+# check_dns <option value>: --dns takes IP addresses, or nothing to go back to
+# the Mac's resolver. A typo stops here, before a VM is created or a runner
+# stopped.
+check_dns() {
+  local addr addrs=()
+  [[ "$1" != *$'\n'* ]] || die "--dns: separate addresses with spaces, on one line"
+  read -ra addrs <<<"$1"
+  for addr in ${addrs[@]+"${addrs[@]}"}; do
+    ip_address "$addr" || die "--dns takes IP addresses separated by spaces, got: $addr"
+  done
+}
+
 cmd_install() {
+  local dns="" dns_set=0
   local url="" label="" name="" group="" packages="" packages_set=0 cpus="" memory="" autostart=1 replace=0 ephemeral=0 cmd=install
   local job_cleanup=0 job_cleanup_set=0
   local auto_route=0 auto_route_set=0
@@ -754,6 +788,7 @@ cmd_install() {
       --name) name="${2:?--name needs a value}"; shift 2 ;;
       --group) group="${2:?--group needs a value}"; shift 2 ;;
       --packages) packages="${2?--packages needs a value (may be empty)}"; packages_set=1; shift 2 ;;
+      --dns) dns="${2?--dns needs a value (may be empty)}"; dns_set=1; shift 2 ;;
       --preset) presets+=("${2:?--preset needs a value}"); shift 2 ;;
       --cpus) cpus="${2:?--cpus needs a value}"; shift 2 ;;
       --memory) memory="${2:?--memory needs a value}"; shift 2 ;;
@@ -776,6 +811,7 @@ cmd_install() {
       *) die "${cmd}: unknown option $1 (see bin/homefield help)" ;;
     esac
   done
+  check_dns "$dns"
   # A preset that does not exist stops here: nothing has been created yet.
   [ ${#presets[@]} -eq 0 ] || load_presets ${presets[@]+"${presets[@]}"}
   # --reset-vm only makes sense for an ephemeral runner: the reset is driven
@@ -882,6 +918,7 @@ cmd_install() {
     fi
     local args=()
     [ "$packages_set" = 1 ] && args+=(--packages "$packages")
+    [ "$dns_set" = 1 ] && args+=(--dns "$dns")
     local p
     for p in ${presets[@]+"${presets[@]}"}; do args+=(--preset "$p"); done
     [ "$job_cleanup_set" = 1 ] && args+=("$([ "$job_cleanup" = 1 ] && echo --job-cleanup || echo --no-job-cleanup)")
@@ -949,6 +986,15 @@ cmd_install() {
         die "${cmd}: could not ask whether ${INSTANCE} has run jobs; a registration token must not go into a VM this command cannot check (is it running?)"
         ;;
     esac
+  fi
+
+  # On its own and first: no token has entered the VM and no registration is
+  # recorded, so after a refusal the same install can run again, and the base
+  # below is cloned with the setting in it.
+  if [ "$dns_set" = 1 ]; then
+    log "setting the DNS servers of ${INSTANCE}: ${dns:-none, the resolver of this Mac}"
+    PROVISION_CMD=set-dns run_provision "" RUNNER_URL="$url" RUNNER_DNS="$dns" ||
+      die "${cmd}: the VM's DNS servers were not changed (see above); nothing was registered. Run this again with other --dns servers, or without --dns"
   fi
 
   if [ "$reset_vm" = 1 ]; then
@@ -1160,6 +1206,7 @@ upgrade_single() {
   elif [ "$packages_set" = 1 ]; then
     env+=(RUNNER_EXTRA_PACKAGES="$packages")
   fi
+  [ "$UP_DNS_SET" = 1 ] && env+=(RUNNER_DNS="$UP_DNS")
   if [ "$UP_JOB_CLEANUP_SET" = 1 ]; then
     env+=(RUNNER_JOB_CLEANUP="$UP_JOB_CLEANUP")
   fi
@@ -1228,6 +1275,11 @@ upgrade_single() {
     if [ -z "$bstatus" ] || ! is_reset_base "$RESET_BASE"; then
       die "upgrade: no reset base VM ${RESET_BASE} (or it is not a HomeField reset base); the working VM is upgraded, but the reset cannot run until the base is back. Rebuild it: bin/homefield reset --instance ${INSTANCE} (it deletes the base too), then bin/homefield install --ephemeral --reset-vm --instance ${INSTANCE} — or pass --no-reset-vm to drop the reset"
     fi
+    # The working VM's servers, given in this command or an earlier one: the
+    # next reset replaces that VM with a clone of the base.
+    local base_dns
+    base_dns="$(runner_dns)" ||
+      die "upgrade: could not read the DNS servers of ${INSTANCE}; it is upgraded, but its base VM ${RESET_BASE} is not. Retry: bin/homefield upgrade --instance ${INSTANCE} (safe to re-run)"
     INSTANCE="$RESET_BASE"
     if ! ensure_vm "" ""; then
       limactl stop "$RESET_BASE" </dev/null 2>/dev/null || true
@@ -1246,6 +1298,7 @@ upgrade_single() {
     elif [ "$packages_set" = 1 ]; then
       benv+=(RUNNER_EXTRA_PACKAGES="$packages")
     fi
+    benv+=(RUNNER_DNS="$base_dns")
     if [ "$UP_JOB_CLEANUP_SET" = 1 ]; then
       benv+=(RUNNER_JOB_CLEANUP="$UP_JOB_CLEANUP")
     fi
@@ -1263,13 +1316,13 @@ upgrade_single() {
   runner_back
 }
 
-# parse_upgrade_args: the --packages/--preset/--force options, into
-# UP_PACKAGES/UP_PACKAGES_SET/UP_FORCE/UP_PRESETS. cmd_upgrade runs it once
-# for the early refusal (#182) and hands the same arguments to vm_dispatch;
-# upgrade_single runs it again for the values — one parser, so the two can
-# never disagree about what the options are.
+# parse_upgrade_args: upgrade's options, into the UP_* variables. cmd_upgrade
+# runs it once for the early refusal (#182) and hands the same arguments to
+# vm_dispatch; upgrade_single runs it again for the values — one parser, so
+# the two can never disagree about what the options are.
 parse_upgrade_args() {
   UP_PACKAGES="" UP_PACKAGES_SET=0 UP_FORCE=0
+  UP_DNS="" UP_DNS_SET=0
   UP_JOB_CLEANUP="" UP_JOB_CLEANUP_SET=0
   UP_AUTO_ROUTE="" UP_AUTO_ROUTE_SET=0
   UP_RESET_VM="" UP_RESET_VM_SET=0
@@ -1279,6 +1332,12 @@ parse_upgrade_args() {
       --packages)
         [ $# -ge 2 ] || die "--packages needs a value (may be empty)"
         UP_PACKAGES="$2" UP_PACKAGES_SET=1
+        shift 2
+        ;;
+      --dns)
+        [ $# -ge 2 ] || die "--dns needs a value (may be empty)"
+        check_dns "$2"
+        UP_DNS="$2" UP_DNS_SET=1
         shift 2
         ;;
       --preset)

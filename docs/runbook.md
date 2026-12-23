@@ -126,6 +126,58 @@ limactl start <name>
 bin/homefield upgrade             # probes before anything is stopped; it should say "loopback probe: closed"
 ```
 
+## DNS in the VM
+
+The guest's only resolver is Lima's gateway, which asks the Mac's resolver, so
+jobs see the names the Mac sees: a VPN's or a company network's included, and
+also whatever that network filters. A router that answers "no such name" for a
+public domain then fails jobs that pass hosted, with nothing pointing at DNS
+([#345](https://github.com/i2Dev-com/homefield/issues/345)).
+
+`diagnose` looks for it. The VM looks up the GitHub host and `example.com`,
+which IANA reserves and always serves, IPv4 only:
+
+| `DNS:` says | Meaning | What to do |
+|---|---|---|
+| `ok` | Both resolve | Nothing. A resolver that filters other names still says `ok`: compare `dig <name>` with `dig @1.1.1.1 <name>` inside the VM. |
+| `filtered` | GitHub resolves, `example.com` does not | Fix the network's resolver, or give the VM its own servers (below). |
+| `no-github` | `example.com` resolves, the GitHub host does not | The runner cannot take jobs. With `--dns` set, those servers do not know the host: name others, or go back to the Mac's resolver (below). |
+| `down` | Neither resolves | Check the Mac's network first. With `--dns` set, check that the network lets the VM reach those servers on port 53. |
+
+None of them fails `diagnose`: the network is at fault, not the VM.
+
+To give the VM its own servers, or go back to the Mac's resolver:
+
+```bash
+bin/homefield upgrade --instance homefield --dns "1.1.1.1 8.8.8.8"
+bin/homefield upgrade --instance homefield --dns ""
+```
+
+`install` takes `--dns` too. It is saved in the VM
+(`/etc/systemd/resolved.conf.d/50-homefield.conf`) and survives upgrades,
+`--reset-vm` resets and restarts, and a spare the demand scaler creates gets
+the same servers. If GitHub does not resolve through the new servers, the
+command stops and puts the previous setting back; an `install` stopped that way
+has registered nothing and can be run again.
+
+It is off by default because it has a cost:
+
+- **Names only your network knows can stop resolving in jobs.** The servers are
+  asked for everything outside the search domains the Mac hands the VM. In
+  containers those search domains do not help either: Docker asks the listed
+  servers directly. If jobs need internal names, list a server that knows them.
+- **Whoever runs the servers sees every name your jobs look up.**
+
+One case it does not cover: an Alpine container started with a plain
+`docker run` asks the Mac's resolver too and takes whichever answer comes
+first, so a filtered name still fails there. Pass the server to that container
+(`docker run --dns 1.1.1.1 ...`). Job and service containers are not affected,
+nor are images built on glibc, such as Debian's
+([#367](https://github.com/i2Dev-com/homefield/issues/367)).
+
+A drop-in of your own in that directory is left alone, but systemd-resolved
+adds its `DNS=` servers to these.
+
 ## Runner group
 
 The organization's runner group decides which repositories can use the
@@ -932,8 +984,8 @@ die the install after the VM is built — is persistent rather than
 `--ephemeral` (it is started and stopped on demand, so its registration has
 to survive a stop), and is installed like the runner that serves the queued
 label: same url, label and group, same CPU and RAM as the primary, the
-primary's saved extra apt packages (`--packages`), and `--auto-route` when
-the primary has the fallback on. install has no flag that stages another
+primary's saved extra apt packages (`--packages`) and DNS servers (`--dns`),
+and `--auto-route` when the primary has the fallback on. install has no flag that stages another
 VM's hooks, so the spare carries the primary's hooks through the presets
 `install` recorded for it: when the primary's `provision.d` holds exactly
 the hooks those presets ship — the same names and the same contents,
@@ -1146,6 +1198,7 @@ for one VM.
 | A PR job waits while another runs | One runner runs one job at a time, across all repositories | Serialised, not failed | Accept it, switch the less urgent repository to hosted, or add a runner ([More runners](#more-runners)) |
 | Job fails only on the local runner | Toolchain or arch gap between the VM and `ubuntu-latest` (arm64 vs x86-64) | Red check | Re-run hosted to confirm. Then add the tool ("Adding tools") or keep that job hosted |
 | A job installing a browser or an OS package fails: `sudo: a terminal is required to read the password` or `sudo: a password is required`, then e.g. `Failed to install browsers` | The VM was provisioned before #176 gave `runner` general passwordless sudo, so its sudoers allow only the `homefield-workspace-owner` helper, and nothing a job runs | Red check in one job that would pass hosted | Update the tool (the README's one-liner again), then `bin/homefield upgrade --instance <name>` (run it while idle): `upgrade` re-runs the provision.sh in the installed tool, which grants the rule. Until then pre-provision the package ([Adding tools](#adding-tools)) or the browser libraries ([Browsers](#browsers)) and install the browser alone, or keep that job hosted |
+| A job fails only locally because a public name does not resolve (`ENOTFOUND`, `NXDOMAIN`), or hangs on a lookup | The Mac's network filters DNS, and the VM uses the Mac's resolver | Red check | `bin/homefield diagnose` checks for it; `bin/homefield upgrade --dns "<ip> <ip>"` gives the VM other servers ([DNS in the VM](#dns-in-the-vm)) |
 | `No space left on device` in the VM | Docker images and old workspaces | Red check | `limactl shell homefield sudo /usr/local/sbin/homefield-cleanup` |
 | Checkout fails with `EACCES: permission denied` deleting files in `_work` | A `container:` job ran as root and left root-owned files, and the runner predates the job-started hook that gives them back (#54) | Red check, on every later job in that repository's workspace | `bin/homefield upgrade` installs the hook, which also fixes the files left so far |
 | `pnpm/action-setup` (or another JS action) fails with `Cannot find module '../lib/cli.js'` from `externals.*<version>/node*/bin/npm` | A runner self-update extracted its externals with symlinks followed ([actions/runner#2094](https://github.com/actions/runner/issues/2094), #110), leaving npm, npx and corepack as flattened regular files | With the repairing hook installed, never: the next job's hook relinks them first. On a runner without it, red check on every PR job within ~15 s | `bin/homefield upgrade` installs the repairing hook and verifies npm. Until then, by hand inside the VM, from `/opt/actions-runner`: for each `externals.*/node*/bin`, `ln -sf ../lib/node_modules/npm/bin/npm-cli.js npm`, `ln -sf ../lib/node_modules/npm/bin/npx-cli.js npx`, `ln -sf ../lib/node_modules/corepack/dist/corepack.js corepack` |
@@ -1700,6 +1753,10 @@ them out first, and keep hooks somewhere versioned rather than only in the VM:
 limactl shell homefield cat /etc/homefield/extra-packages   # pass as RUNNER_EXTRA_PACKAGES
 limactl shell homefield sudo tar -C /etc/homefield -cf - provision.d > provision.d.tar
 ```
+
+A VM with its own DNS servers has them in
+`/etc/systemd/resolved.conf.d/50-homefield.conf`; pass them as `RUNNER_DNS` if
+the new network needs them too.
 
 On a Linux box, run `provision.sh` directly on an Ubuntu 24.04 host or VM. It
 hardcodes the linux-arm64 tarball, so an x86-64 host needs a different tarball

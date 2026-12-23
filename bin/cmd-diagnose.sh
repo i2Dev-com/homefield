@@ -29,7 +29,7 @@ DG_CREATED="" DG_VM_STATUS="" DG_GUEST="" DG_SKIP_WHY=""
 DG_ISO="" DG_ISO_WHY="" DG_LB="skipped" DG_LB_DETAIL=""
 DG_REG="" DG_NAME="" DG_URL="" DG_ID=""
 DG_GH="" DG_GH_WHY="" DG_GH_STATUS="" DG_GH_BUSY=""
-DG_SVC="" DG_UNIT="" DG_VER="" DG_PKGS_STATE="" DG_PKGS="" DG_NPM=""
+DG_SVC="" DG_UNIT="" DG_VER="" DG_PKGS_STATE="" DG_PKGS="" DG_NPM="" DG_DNS="" DG_DNS_SERVERS=""
 DG_SCOPE="" DG_GROUP="" DG_GROUP_WHY="" DG_GROUP_NAME="" DG_GROUP_ID=""
 DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
 DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
@@ -42,7 +42,7 @@ dg_reset() {
   DG_ISO="skipped" DG_ISO_WHY="" DG_LB="skipped" DG_LB_DETAIL=""
   DG_REG="skipped" DG_NAME="" DG_URL="" DG_ID=""
   DG_GH="skipped" DG_GH_WHY="" DG_GH_STATUS="" DG_GH_BUSY=""
-  DG_SVC="skipped" DG_UNIT="" DG_VER="" DG_PKGS_STATE="skipped" DG_PKGS="" DG_NPM="skipped"
+  DG_SVC="skipped" DG_UNIT="" DG_VER="" DG_PKGS_STATE="skipped" DG_PKGS="" DG_NPM="skipped" DG_DNS="skipped" DG_DNS_SERVERS=""
   DG_SCOPE="" DG_GROUP="skipped" DG_GROUP_WHY="" DG_GROUP_NAME="" DG_GROUP_ID=""
   DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
   DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
@@ -186,6 +186,30 @@ dg_collect_guest() {
       DG_NPM="unknown"
       dg_problem npm "could not ask VM ${INSTANCE} whether the runner's npm works" "limactl shell ${INSTANCE} true shows why the VM does not answer"
       ;;
+  esac
+  dg_collect_dns
+}
+
+# dg_collect_dns: whether the VM's resolver answers public names (#345). Notes,
+# never problems: the fault is in the network's resolver, so an update did not
+# cause it and rolling one back cannot fix it (the #361 rule below).
+dg_collect_dns() {
+  local host using="the Mac's resolver"
+  host="$(github_host "$DG_URL")"
+  DG_DNS="$(dns_state "$host")"
+  DG_DNS_SERVERS="$(runner_dns 2>/dev/null)" || DG_DNS_SERVERS=""
+  [ -z "$DG_DNS_SERVERS" ] || using="$DG_DNS_SERVERS"
+  case "$DG_DNS" in
+    filtered)
+      dg_warn "DNS in VM ${INSTANCE} answers ${host} but not example.com, so ${using} filters public names and jobs that need one fail; bin/homefield upgrade --instance ${INSTANCE} --dns \"<ip> <ip>\" uses other servers (docs/runbook.md, \"DNS in the VM\")"
+      ;;
+    no-github)
+      dg_warn "DNS in VM ${INSTANCE} answers example.com but not ${host}, so the runner cannot reach GitHub (asked through ${using}); bin/homefield upgrade --instance ${INSTANCE} --dns \"<ip> <ip>\" uses other servers, and --dns \"\" the Mac's resolver (docs/runbook.md, \"DNS in the VM\")"
+      ;;
+    down)
+      dg_warn "DNS in VM ${INSTANCE} answers neither ${host} nor example.com (asked through ${using}); the network may be down (docs/runbook.md, \"DNS in the VM\")"
+      ;;
+    unknown) dg_warn "DNS in VM ${INSTANCE} could not be checked" ;;
   esac
 }
 
@@ -562,12 +586,20 @@ dg_render_human() {
         broken) echo "  - npm: $(color_wrap 3 "BROKEN") (a runner self-update can flatten the externals symlinks; docs/runbook.md, \"Runner updates\")" ;;
         *) echo "  - npm: unknown (could not ask the VM)" ;;
       esac
+      local using="the Mac's resolver"
+      [ -z "$DG_DNS_SERVERS" ] || using="$DG_DNS_SERVERS"
+      case "$DG_DNS" in
+        ok) echo "  - DNS: $(color_wrap 1 ok) (${using})" ;;
+        filtered | no-github | down) echo "  - DNS: $(color_wrap 2 "$DG_DNS") (${using})" ;;
+        *) echo "  - DNS: unknown (could not be checked)" ;;
+      esac
     else
       echo "  - On GitHub: skipped (${why})"
       echo "  - Service: skipped (${why})"
       echo "  - Version: skipped (${why})"
       echo "  - Extra packages: skipped (${why})"
       echo "  - npm: skipped (${why})"
+      echo "  - DNS: skipped (${why})"
     fi
   fi
   # The instance's ephemeral mode and its reset switch, the facts status
@@ -707,7 +739,8 @@ dg_render_json() {
   else
     printf '    "extra_packages": null,\n'
   fi
-  printf '    "npm": %s\n' "$(json_str "$DG_NPM")"
+  printf '    "npm": %s,\n' "$(json_str "$DG_NPM")"
+  printf '    "dns": {"state": %s, "servers": %s}\n' "$(json_str "$DG_DNS")" "$(json_words "$DG_DNS_SERVERS")"
   printf '  },\n'
   printf '  "github": {\n'
   printf '    "scope": %s,\n' "$(json_nstr "$DG_SCOPE")"

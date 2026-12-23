@@ -20,13 +20,29 @@ online and left the flipped repositories hosted until the next start
 loop a missing route watcher caused (#361), and closed CI's lint gaps,
 relocated the tap release helper and completed the help text (#335), and
 gave the tool one implementation each of its locks, LaunchAgents and wake
-wait (#336). Every
+wait (#336). `diagnose` now notices a network that filters DNS, and `--dns`
+gives a VM its own servers (#345). Every
 change is compatible:
 the scaler creates spares it previously
 refused for good primaries (hooks the recorded presets explain), skips
 runner names it previously died on, and stops making API calls it cannot
 act on — no guard, default or refusal changes for workflows that pass
 today.
+
+- Added: `install` and `upgrade` take `--dns "<ip> <ip>"`, DNS servers the VM
+  asks instead of the Mac's resolver (#345). A VM inherited whatever the
+  network's resolver answered, so a router returning "no such name" for a
+  public domain failed jobs with nothing pointing at DNS. Off by default,
+  because names only the local network knows can stop resolving. Saved in the
+  VM and carried to the reset base and to the scaler's spares; `--dns ""` goes
+  back. Servers that cannot resolve GitHub are refused and the previous
+  setting restored. `diagnose` checks for the fault and reports it as a note
+  (`vm.dns` in `--json`), so it never rolls an update back. See the runbook,
+  "DNS in the VM"; Alpine containers on Docker's default bridge are not
+  covered yet (#367).
+
+- Fixed: `provision.sh` stopped by a signal runs its recovery step, as a
+  failed run does. It could skip it, leaving a runner it had stopped offline.
 
 - Fixed: the demand scaler creates a spare that carries the primary's
   provisioning hooks (#332). A primary whose `provision.d` holds exactly

@@ -31,6 +31,11 @@
 #                 separated. Saved in the guest, so later runs keep them
 #                 without passing it again; setting it replaces the saved
 #                 list, and setting it empty clears it (nothing is removed).
+#   RUNNER_DNS    DNS servers for the guest, as IP addresses separated by
+#                 spaces, asked instead of the Mac's resolver. Off by default.
+#                 Saved in the guest: a later run without it keeps them, and
+#                 setting it empty goes back to the Mac's resolver. See
+#                 docs/runbook.md, "DNS in the VM", for what it costs.
 #   RUNNER_JOB_CLEANUP
 #                 1 adds the runner's job-completed hook: after every job,
 #                 /usr/local/sbin/homefield-job-cleanup removes stopped
@@ -82,6 +87,8 @@
 # registered runner its systemd service back, whatever an svc.sh install or
 # uninstall left half done, and with --start starts it. bin/homefield
 # uninstall copies this script in and runs that when deregistering fails.
+#
+# `bash provision.sh set-dns` applies RUNNER_DNS and nothing else.
 set -euo pipefail
 
 # The guest helpers this script installs live beside it (vm/guest/, staged by
@@ -175,6 +182,18 @@ check_packages() {
 }
 read -ra requested_packages <<<"${RUNNER_EXTRA_PACKAGES:-}"
 check_packages RUNNER_EXTRA_PACKAGES ${requested_packages[@]+"${requested_packages[@]}"}
+# Addresses only: systemd-resolved skips an entry it cannot parse with no more
+# than a journal line, which would leave the old resolver in use.
+if [[ "${RUNNER_DNS:-}" == *$'\n'* ]]; then
+  echo "provision.sh: RUNNER_DNS: separate addresses with spaces, on one line" >&2
+  exit 1
+fi
+read -ra dns_servers <<<"${RUNNER_DNS:-}"
+if [ ${#dns_servers[@]} -gt 0 ] &&
+  ! python3 -c 'import ipaddress, sys; [ipaddress.ip_address(a) for a in sys.argv[1:]]' "${dns_servers[@]}" 2>/dev/null; then
+  echo "provision.sh: RUNNER_DNS must be IP addresses separated by spaces, got: $RUNNER_DNS" >&2
+  exit 1
+fi
 # The job-completed hook is a switch, not a list: only 1 or 0 is meaningful,
 # and anything else would be read as off below without saying so.
 if [ -n "${RUNNER_JOB_CLEANUP+set}" ] && [ "$RUNNER_JOB_CLEANUP" != "1" ] && [ "$RUNNER_JOB_CLEANUP" != "0" ]; then
@@ -274,12 +293,109 @@ on_exit() {
   rm -f ${tmp_files[@]+"${tmp_files[@]}"}
 }
 trap on_exit EXIT
+# A signal exits like a failure: bash alone would run on_exit with whatever
+# status the last command had, 0 included, and skip on_failure.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # new_tmp [template]: sets tmp to a new temp file, which is removed on exit.
 # Each caller copies tmp straight away.
 new_tmp() {
   tmp="$(mktemp "$@")"
   tmp_files+=("$tmp")
 }
+
+# ── Runner settings ─────────────────────────────────────────────────────────
+# The scope the runner is registered at now, from its own config (a JSON file
+# written with a BOM, hence utf-8-sig).
+# Prints the named settings, one per line: a name may contain spaces.
+runner_setting() {
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8-sig")); print(*(d.get(k, "") for k in sys.argv[2:]), sep="\n")' \
+    "$RUNNER_HOME/.runner" "$@"
+}
+registered_url() { runner_setting gitHubUrl; }
+
+# ── DNS servers ─────────────────────────────────────────────────────────────
+# The guest's only resolver is Lima's gateway, so it inherits whatever the
+# Mac's network answers, a filtering router included (#345). RUNNER_DNS sends
+# every name to the given servers instead (Domains=~.), except names under the
+# link's own search domains. Opt-in, because a name only the Mac's network
+# knows then stops resolving. The drop-in is also the saved setting: a run
+# without RUNNER_DNS leaves it alone.
+dns_dropin="/etc/systemd/resolved.conf.d/50-homefield.conf"
+dns_had=""
+dns_next_failure=""
+# dns_put <content>: the drop-in with that content, or none when it is empty.
+dns_put() {
+  if [ -n "$1" ]; then
+    install -d -m 755 "${dns_dropin%/*}"
+    printf '%s\n' "$1" >"$dns_dropin"
+    chmod 644 "$dns_dropin"
+  else
+    rm -f "$dns_dropin"
+  fi
+  systemctl restart systemd-resolved
+}
+# dns_undo: the on_failure step while new servers are unproven, a cut-off run
+# included. Then whatever step was armed before it.
+dns_undo() {
+  echo "provision.sh: putting the previous DNS setting back" >&2
+  dns_put "$dns_had" || true
+  [ -z "$dns_next_failure" ] || "$dns_next_failure"
+}
+# dns_resolves <host>: whether jobs would get an IPv4 address for it. The
+# system's own lookup, so /etc/hosts counts and an address is its own answer.
+# A blocker's 0.0.0.0 or 127.x is not one. Retried, because resolved may have
+# only just restarted.
+dns_resolves() {
+  local try
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep 2
+    if timeout 10 getent ahostsv4 "$1" | grep -Evq '^(0|127)[.]'; then return 0; fi
+  done
+  return 1
+}
+# apply_dns: RUNNER_DNS into the drop-in. Servers are proved on every run that
+# names them, not only when they change: a killed run may have left them.
+apply_dns() {
+  local want="" url="$RUNNER_URL" host name
+  if [ ${#dns_servers[@]} -gt 0 ]; then
+    want="# Written by HomeField's provision.sh (RUNNER_DNS); a later run replaces it.
+[Resolve]
+DNS=${dns_servers[*]}
+Domains=~."
+  fi
+  dns_had=""
+  [ ! -f "$dns_dropin" ] || dns_had="$(cat "$dns_dropin")"
+  dns_next_failure="$on_failure"
+  if [ "$want" != "$dns_had" ]; then
+    on_failure=dns_undo
+    dns_put "$want"
+  fi
+  if [ -n "$want" ]; then
+    # The names this runner cannot work without: github.com serves the runner
+    # binary, and the registration's host is where it takes jobs from.
+    if [ -z "$url" ] && [ -f "$RUNNER_HOME/.runner" ]; then
+      url="$(registered_url)"
+    fi
+    host="${url#https://}"
+    host="${host%%/*}"
+    for name in github.com "${host:-github.com}"; do
+      if ! dns_resolves "$name"; then
+        echo "provision.sh: RUNNER_DNS: ${name} does not resolve through ${dns_servers[*]}" >&2
+        exit 1
+      fi
+    done
+  fi
+  on_failure="$dns_next_failure"
+}
+# `bash provision.sh set-dns` does only that. bin/homefield install runs it
+# first, with no token: servers that do not work are refused while the VM can
+# still be installed again.
+if [ "${1:-}" = set-dns ]; then
+  apply_dns
+  exit
+fi
 
 # The saved package list, read here, before anything is stopped, so that a
 # bad one fails the run while nothing has changed. One or more names per line,
@@ -549,14 +665,6 @@ if [ "${1:-}" = re-register ]; then
 fi
 
 # ── What this run has to do ─────────────────────────────────────────────────
-# The scope the runner is registered at now, from its own config (a JSON file
-# written with a BOM, hence utf-8-sig).
-# Prints the named settings, one per line: a name may contain spaces.
-runner_setting() {
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8-sig")); print(*(d.get(k, "") for k in sys.argv[2:]), sep="\n")' \
-    "$RUNNER_HOME/.runner" "$@"
-}
-registered_url() { runner_setting gitHubUrl; }
 job_running() { pgrep -f "[R]unner.Worker" >/dev/null; }
 svc_unit=""
 if [ -f "$RUNNER_HOME/.service" ]; then
@@ -613,6 +721,12 @@ if [ "$move" = "1" ]; then
 elif [ "$prepare" != 1 ] && [ ! -f "$RUNNER_HOME/.runner" ] && [ -z "$RUNNER_TOKEN" ]; then
   echo "provision.sh: first registration needs RUNNER_TOKEN on stdin" >&2
   exit 1
+fi
+
+# ── DNS ─────────────────────────────────────────────────────────────────────
+# Before the packages: apt needs a resolver that works.
+if [ -n "${RUNNER_DNS+set}" ]; then
+  apply_dns
 fi
 
 # ── Packages ────────────────────────────────────────────────────────────────

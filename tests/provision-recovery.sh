@@ -93,6 +93,17 @@ case "$1" in
     : >"$STATE.active" ;;
   *) exit 0 ;;
 esac'
+# timeout <s> getent ahostsv4 <name>: DNS_DEAD names what the servers of the
+# drop-in in force do not resolve (or answer DNS_SINK for); without a drop-in,
+# all resolves. DNS_KILL: the run is terminated in the middle of the check.
+stub timeout 'shift; exec "$@"'
+stub getent 'echo "getent $*" >>"$STATE.log"
+if [ -f "$UNIT_DIR/resolved.conf.d/50-homefield.conf" ] && [ "${@: -1}" = "${DNS_DEAD:-}" ]; then
+  [ -z "${DNS_KILL:-}" ] || kill -TERM "$(cat "$STATE.pid")"
+  [ -n "${DNS_SINK:-}" ] || exit 2
+  echo "$DNS_SINK STREAM $2"; exit 0
+fi
+echo "140.82.112.3 STREAM $2"'
 stub journalctl '[ "${FAIL_AT:-}" != listen ] && [ -e "$STATE.active" ] && echo "Listening for Jobs"; exit 0'
 
 # The script up to the cleanup timer, with its absolute paths in the scratch
@@ -105,6 +116,7 @@ sed -n '1,/^# ── Cleanup timer/p' "$ROOT/vm/provision.sh" |
     -e "s|/usr/local/sbin|$work/sbin|g" \
     -e "s|/etc/sudoers.d|$work/sudoers.d|g" \
     -e "s|/etc/systemd/system|$work/systemd|g" \
+    -e "s|/etc/systemd/resolved.conf.d|$work/systemd/resolved.conf.d|g" \
     -e "s|/etc/homefield|$work/etc|g" \
     -e "s|/etc/needrestart|$work/needrestart|g" \
     -e "s|new_tmp /tmp/actions-runner.XXXXXX.tar.gz|new_tmp $work/tarball.XXXXXX|" \
@@ -514,6 +526,63 @@ for args in --strt "--start extra"; do
   record "ensure-service $args: refused with exit 2, saying so" "2/yes" "$rc/$(grep -q 'takes only --start' "$work/out" && echo yes || echo no)"
   record "...and runs nothing: no svc.sh, systemctl or config.sh call" "0/stopped" "$(if [ -f "$work/state.log" ]; then wc -l <"$work/state.log" | tr -d ' '; else echo 0; fi)/$(running)"
 done
+
+echo "the DNS servers (#345):"
+dropin="$work/systemd/resolved.conf.d/50-homefield.conf"
+# run_dns <servers>: one provision run with RUNNER_DNS set. dns_now: the
+# servers in force, and how often this fixture's resolved was restarted.
+# DNS_CMD=set-dns runs only that step.
+run_dns() {
+  RUNNER_DNS="$1" PATH="$stubs:$PATH" STATE="$work/state" UNIT="$unit" \
+    UNIT_DIR="$work/systemd" bash -c 'echo $$ >"$STATE.pid"; exec bash "$@"' _ \
+    "$work/provision.sh" ${DNS_CMD:+"$DNS_CMD"} </dev/null >"$work/out" 2>&1
+}
+dns_now() { printf '%s/%s' "$(sed -n 's/^DNS=//p' "$dropin" 2>/dev/null || true)" "$(grep -c '^systemctl restart systemd-resolved$' "$work/state.log" || true)"; }
+# systemctl's stub restarts only units it has a file for.
+fresh_dns() { fresh "$current" active; : >"$work/systemd/systemd-resolved"; echo '{"gitHubUrl":"https://ghe.example.org/acme"}' >"$work/runner/.runner"; }
+fresh_dns
+run
+rc=$?
+record "no RUNNER_DNS: no drop-in, resolved is not touched" "0//0" "$rc/$(dns_now)"
+run_dns "9.9.9.9  2620:fe::fe"
+rc=$?
+record "RUNNER_DNS: the servers are in force, for every name" "0/9.9.9.9 2620:fe::fe/1/yes" "$rc/$(dns_now)/$(grep -qx 'Domains=~.' "$dropin" && echo yes || echo no)"
+record "...proved on github.com and the registration's host, before apt" "yes" \
+  "$(awk '/ahostsv4 github.com$/{a=1} /ahostsv4 ghe.example.org$/{b=1} /^apt-get/{exit} END{print (a&&b)?"yes":"no"}' <(sed -n '/restart systemd-resolved/,$p' "$work/state.log"))"
+run
+rc=$?
+record "a later run without it: kept, no second restart" "0/9.9.9.9 2620:fe::fe/1" "$rc/$(dns_now)"
+run_dns "9.9.9.9 2620:fe::fe"
+rc=$?
+record "the same servers again: no restart" "0/9.9.9.9 2620:fe::fe/1" "$rc/$(dns_now)"
+DNS_DEAD=ghe.example.org run_dns "1.2.3.4"
+rc=$?
+record "servers that do not know the registration's host: refused, the old ones back" "1/9.9.9.9 2620:fe::fe/3/yes" \
+  "$rc/$(dns_now)/$(grep -q 'ghe.example.org does not resolve through 1.2.3.4' "$work/out" && echo yes || echo no)"
+run_dns ""
+rc=$?
+record "RUNNER_DNS empty: the drop-in is gone, resolved restarted" "0//4/gone" "$rc/$(dns_now)/$([ -e "$dropin" ] && echo there || echo gone)"
+run_dns "9.9.9.9"
+DNS_DEAD=github.com run_dns "9.9.9.9"
+rc=$?
+record "servers already in force that no longer answer: refused, though nothing changed" "1/9.9.9.9/5" "$rc/$(dns_now)"
+DNS_DEAD=github.com DNS_SINK=0.0.0.0 run_dns "1.2.3.4"
+rc=$?
+record "servers that answer 0.0.0.0 for GitHub: refused, the old ones back" "1/9.9.9.9" "$rc/$(sed -n 's/^DNS=//p' "$dropin")"
+DNS_DEAD=github.com DNS_KILL=1 run_dns "1.2.3.4"
+rc=$?
+record "a run terminated during the check: the old servers are back" "nonzero/9.9.9.9" "$(nonzero "$rc")/$(sed -n 's/^DNS=//p' "$dropin")"
+fresh_dns
+DNS_CMD=set-dns run_dns "9.9.9.9"
+rc=$?
+record "set-dns: applies the servers and does nothing else" "0/9.9.9.9/1/0" "$rc/$(dns_now)/$(grep -c '^apt-get' "$work/state.log" || true)"
+fresh_dns
+DNS_DEAD=github.com run_dns "1.2.3.4"
+rc=$?
+record "dead servers on a VM that had none: refused before apt, no drop-in left" "1/gone/0" \
+  "$rc/$([ -e "$dropin" ] && echo there || echo gone)/$(grep -c '^apt-get' "$work/state.log" || true)"
+record "RUNNER_DNS takes addresses only" "ok/ok/reject/reject/reject" \
+  "$(provision_verdict RUNNER_DNS '1.1.1.1 2606:4700::1111')/$(provision_verdict RUNNER_DNS '')/$(provision_verdict RUNNER_DNS dns.example.com)/$(provision_verdict RUNNER_DNS 1.1.1.999)/$(provision_verdict RUNNER_DNS $'1.1.1.1\n8.8.8.8')"
 
 # The OS updates section comes after the cut, so the run above never reaches
 # it: check the script itself.

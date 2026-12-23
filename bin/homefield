@@ -395,6 +395,11 @@ install (and setup, which takes the same options):
                      list the groups, instead of asking. Registration still
                      fails if the group is missing
   --packages "A B"   extra apt packages (RUNNER_EXTRA_PACKAGES)
+  --dns "IP IP"      DNS servers for the VM, asked instead of the Mac's
+                     resolver, for a network that filters names. Names only
+                     that network knows may stop resolving in jobs. Saved in
+                     the VM; --dns "" goes back to the Mac's resolver
+                     (docs/runbook.md, "DNS in the VM")
   --preset NAME      add a shipped preset's apt packages and hooks on top of
                      what the VM has; repeatable. Shipped: browsers, hosted.
                      Unlike --packages it never replaces the saved list
@@ -426,6 +431,8 @@ usage_sec_upgrade() {
   cat <<'EOF'
 upgrade:
   --packages "A B"   replace the saved extra packages
+  --dns "IP IP"      replace the VM's DNS servers; "" goes back to the Mac's
+                     resolver (see install)
   --preset NAME      add a shipped preset's apt packages and hooks on top of
                      what the VM has; repeatable. Shipped: browsers, hosted.
                      Unlike --packages it never replaces the saved list
