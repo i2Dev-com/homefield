@@ -602,8 +602,9 @@ record "...the VM the start landed still drops its dark line" "no" \
 # GitHub, and the tick's own message says which of the two waits ran out.
 printf 'homefield-1|https://github.com/org/repo|homefield-ci|1\n' >"$RECORDS/scale-dark"
 : >"$calls"
+rc=0
 # shellcheck disable=SC2329,SC2030  # called by wake_runner_ready; local to the subshell on purpose
-rc=0; out="$(load_runner_settings() { echo identity-read >>"$calls"; RS_NAME="" RS_URL="" RS_ID=""; }
+out="$(load_runner_settings() { echo identity-read >>"$calls"; RS_NAME="" RS_URL="" RS_ID=""; }
   scale_wake_start homefield-1 2>&1)" || rc=$?
 record "the wake cannot read the runner's identity: six reads, no poll, no restore, fails" "6/0/0/nonzero/yes" \
   "$(called '^identity-read$')/$(called '^wake-poll$')/$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'could not read its runner identity')"
