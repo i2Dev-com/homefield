@@ -712,10 +712,38 @@ case_prefetch_concurrency_and_lock() {
   record "--prefetch recovers empty lock dir without pid file" "0/1/yes/yes/yes" \
     "$pf_rc/$(wc -l <"$calls" | tr -d ' ')/$(yesno "$pf_out" "VM image pre-fetched")/$([ ! -e "$entry/.prefetch.lock" ] && echo yes || echo no)/$([ "$(cat "$entry/data" 2>/dev/null)" = "$IMG_PAYLOAD" ] && echo yes || echo no)"
 
+  # Another homefield command holds the lock: waited for, then skipped without
+  # touching it. ps is on the PATH here, so the owner is judged by its command
+  # line; the same pid on an unrelated process is a recycled one and stolen.
+  local owner cmdline want got
+  ln -sf "$(command -v ps)" "$d/ps"
+  for cmdline in "$ROOT/bin/homefield preflight" "unrelated"; do
+    rm -rf "$cache"
+    mkdir -p "$entry/.prefetch.lock"
+    "$BASH_BIN" -c 'exec -a "$1" /bin/sleep 30' _ "$cmdline" &
+    owner=$!
+    w=0
+    until case "$(ps -p "$owner" -o command=)" in "$cmdline"*) true ;; *) false ;; esac || [ "$w" -ge 100 ]; do
+      /bin/sleep 0.05
+      w=$((w + 1))
+    done
+    printf '%s\n' "$owner" >"$entry/.prefetch.lock/pid"
+    : >"$calls"
+    pf_out="$(env PATH="$d" HOMEFIELD_SOURCE_ONLY=1 LIMA_TPL_PATH="$tpl" HOMEFIELD_LIMA_CACHE_DIR="$cache" HOMEFIELD_PREFETCH_LOCK_TRIES=2 CURL_CALLS="$calls" CURL_BODY="$IMG_PAYLOAD" \
+      "$BASH_BIN" -c '. "$1"; color_init; cmd_preflight --prefetch' _ "$ROOT/bin/homefield" 2>&1 </dev/null)"; pf_rc=$?
+    got="$pf_rc/$(wc -l <"$calls" | tr -d ' ')/$(yesno "$pf_out" "cache lock busy")/$([ "$(cat "$entry/.prefetch.lock/pid" 2>/dev/null)" = "$owner" ] && echo kept || echo gone)"
+    want="0/1/no/gone"
+    [ "$cmdline" = unrelated ] || want="0/0/yes/kept"
+    record "--prefetch with the lock owned by a live '${cmdline##*/}'" "$want" "$got"
+    kill "$owner" 2>/dev/null
+    wait "$owner" 2>/dev/null
+  done
+
+  # The trailing argument gives each contender a homefield command line.
   rm -rf "$cache" "$started"
   : >"$calls"
   env PATH="$d" HOMEFIELD_SOURCE_ONLY=1 LIMA_TPL_PATH="$tpl" HOMEFIELD_LIMA_CACHE_DIR="$cache" CURL_CALLS="$calls" CURL_STARTED_FILE="$started" CURL_BODY="$IMG_PAYLOAD" CURL_SLEEP=1 \
-    "$BASH_BIN" -c '. "$1"; color_init; cmd_preflight --prefetch' _ "$ROOT/bin/homefield" >"$out1" 2>&1 </dev/null &
+    "$BASH_BIN" -c '. "$1"; color_init; cmd_preflight --prefetch' _ "$ROOT/bin/homefield" preflight >"$out1" 2>&1 </dev/null &
   pid1=$!
   w=0
   while [ ! -e "$started" ] && [ "$w" -lt 50 ]; do
@@ -723,7 +751,7 @@ case_prefetch_concurrency_and_lock() {
     w=$((w + 1))
   done
   env PATH="$d" HOMEFIELD_SOURCE_ONLY=1 LIMA_TPL_PATH="$tpl" HOMEFIELD_LIMA_CACHE_DIR="$cache" CURL_CALLS="$calls" CURL_BODY="$IMG_PAYLOAD" CURL_SLEEP=0.2 \
-    "$BASH_BIN" -c '. "$1"; color_init; cmd_preflight --prefetch' _ "$ROOT/bin/homefield" >"$out2" 2>&1 </dev/null &
+    "$BASH_BIN" -c '. "$1"; color_init; cmd_preflight --prefetch' _ "$ROOT/bin/homefield" preflight >"$out2" 2>&1 </dev/null &
   pid2=$!
   wait "$pid1"; rc1=$?
   wait "$pid2"; rc2=$?

@@ -1402,100 +1402,22 @@ fleet_watch_status_line() {
   return 0
 }
 
-# scale_tick_lock: the tick's per-Mac lock. Two overlapping `fleet watch`
-# runs — a hand-run one and the agent's loop, or two hand-runs — each read
-# the scale record into their own arrays and write the file back whole, and
-# each picks spare names from its own fleet snapshot: without mutual
+# scale_tick_lock: the tick's per-Mac lock (lib/lock.sh). Two overlapping
+# `fleet watch` runs — a hand-run one and the agent's loop, or two hand-runs —
+# each read the scale record into their own arrays and write the file back
+# whole, and each picks spare names from its own fleet snapshot: without mutual
 # exclusion a slower tick can erase the other's newly created spare from
-# idle-stop and reuse bookkeeping, and both can provision the same name.
-# mkdir is the atomic test-and-set; a lock left behind by a killed tick
-# (the watcher's sleep-side kill) is reclaimed from its dead pid, the way
-# preflight's image cache lock works. A pid that answers kill -0 can still
-# be a recycled one — an unrelated live process that inherited the number —
-# so the command line is asked too: only a live homefield command counts as
-# the owner (the lock is the tick's, update's whole apply, and the
-# uninstall/reset prune's), the same shape of check the webhook receiver
-# applies to its tick pid file. Without it a recycled pid stands the scaler
-# down for as long as the unrelated process lives, and a narrower match
-# would let a tick steal the lock from a live update or prune — the
-# interleaving the lock exists to prevent. A contender that cannot take the
-# lock stands down: the demand is still queued, and the next interval's
-# tick answers it.
+# idle-stop and reuse bookkeeping, and both can provision the same name. The
+# lock is not the tick's alone: update holds it for its whole apply and the
+# uninstall/reset prune while it rewrites the records. A contender that finds a
+# live owner stands down rather than wait: the demand is still queued, and the
+# next interval's tick answers it.
 scale_tick_lock_acquire() {
-  local lock_dir pid attempts=0 dead=0 cmd
-  lock_dir="$(route_watcher_dir)/scale.lock"
   mkdir -p "$(route_watcher_dir)" 2>/dev/null || return 1
-  until mkdir "$lock_dir" 2>/dev/null; do
-    pid=""
-    if [ -r "$lock_dir/pid" ]; then
-      IFS= read -r pid <"$lock_dir/pid" || pid=""
-    fi
-    if [ -n "$pid" ]; then
-      cmd=""
-      if kill -0 "$pid" 2>/dev/null; then
-        cmd="$(ps -p "$pid" -o command= 2>/dev/null)" || cmd=""
-      fi
-      case "$cmd" in
-        *"bin/homefield "*)
-          # A live owner: stand down rather than wait out its tick — the
-          # demand is still queued, and the next interval's tick answers
-          # it. The lock is not the tick's alone: update holds it for its
-          # whole apply and the uninstall/reset prune holds it while it
-          # rewrites the records, so the owner is any live homefield
-          # command, not only a fleet watch. A recycled pid — an
-          # unrelated process that inherited the number — is not one, and
-          # only a stood-down interval is lost to a lookalike.
-          return 1
-          ;;
-        *)
-          # The owner is gone — or the pid is recycled onto a process
-          # that is not a tick, which kill -0 alone cannot tell. Steal
-          # the lock with a rename, not a delete: the rename is atomic,
-          # so a second contender that read the same dead pid cannot
-          # delete the replacement lock the first one has already taken
-          # — its rename fails and it re-tries the mkdir. A rename that
-          # keeps failing is not a lock we can take: stand down.
-          if mv "$lock_dir" "$lock_dir.stolen.$$" 2>/dev/null; then
-            rm -rf "$lock_dir.stolen.$$" 2>/dev/null
-          else
-            dead=$((dead + 1))
-            [ "$dead" -lt 50 ] || return 1
-          fi
-          continue
-          ;;
-      esac
-    fi
-    # No pid yet: the owner may be between mkdir and its pid write. A dir
-    # that never grows one is a crashed take-over candidate.
-    attempts=$((attempts + 1))
-    if [ "$attempts" -ge 50 ]; then
-      if mv "$lock_dir" "$lock_dir.stolen.$$" 2>/dev/null; then
-        rm -rf "$lock_dir.stolen.$$" 2>/dev/null
-        attempts=0
-      else
-        return 1
-      fi
-      continue
-    fi
-    /bin/sleep 0.1 2>/dev/null || /bin/sleep 1
-  done
-  printf '%s\n' "$$" >"$lock_dir/pid" 2>/dev/null || true
-  return 0
+  lock_acquire "$(route_watcher_dir)/scale.lock"
 }
 
-# scale_tick_lock_release: drop the lock, but only if it is still ours — a
-# release after a reclaim must not remove another tick's lock.
-scale_tick_lock_release() {
-  local lock_dir pid
-  lock_dir="$(route_watcher_dir)/scale.lock"
-  [ -d "$lock_dir" ] || return 0
-  pid=""
-  if [ -r "$lock_dir/pid" ]; then
-    IFS= read -r pid <"$lock_dir/pid" || pid=""
-  fi
-  [ "$pid" = "$$" ] || return 0
-  rm -rf "$lock_dir"
-}
+scale_tick_lock_release() { lock_release "$(route_watcher_dir)/scale.lock"; }
 
 # fleet_watch_tick: one evaluation. The order is the lifecycle: reconcile
 # the scale record with the Mac (a secondary deleted by hand leaves it),
