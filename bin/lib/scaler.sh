@@ -725,7 +725,7 @@ scale_demand() {
 # queued jobs, and everything the secondary's registration needs from it.
 PRIMARY_NAME="" PRIMARY_URL="" PRIMARY_GROUP=""
 PRIMARY_AUTO_ROUTE="" PRIMARY_CPUS="" PRIMARY_MEM="" PRIMARY_MEM_GIB="" PRIMARY_ROWS=""
-PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
+PRIMARY_PKGS="" PRIMARY_DNS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
 
 # scale_find_primary <label> <host> <repo>: 0 found, 1 no Running VM serves
 # the demand (the label's runner is on another Mac, or its VM is stopped:
@@ -736,7 +736,7 @@ scale_find_primary() {
   local label="$1" host="$2" repo="$3" list name st rows labels rname rlabels
   PRIMARY_NAME="" PRIMARY_URL="" PRIMARY_GROUP=""
   PRIMARY_AUTO_ROUTE="" PRIMARY_CPUS="" PRIMARY_MEM="" PRIMARY_MEM_GIB="" PRIMARY_ROWS=""
-  PRIMARY_PKGS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
+  PRIMARY_PKGS="" PRIMARY_DNS="" PRIMARY_HOOKS="" PRIMARY_PRESETS="" PRIMARY_HOOK_CKSUMS=""
   list="$(vm_instances)" || return 2
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -802,6 +802,7 @@ scale_find_primary() {
     # VM's hooks, and a spare without them takes jobs whose tools it does
     # not have (runbook, "Adding tools").
     PRIMARY_PKGS="$(runner_extra_packages)" || return 2
+    PRIMARY_DNS="$(runner_dns)" || return 2
     PRIMARY_HOOKS="$(guest sudo sh -c 'ls /etc/homefield/provision.d 2>/dev/null')" || return 2
     PRIMARY_PRESETS="$(state_get presets)"
     # The hooks' checksums, for the spare's byte-for-byte comparison
@@ -1068,6 +1069,9 @@ scale_grow() {
   fi
   if [ -n "$PRIMARY_PKGS" ]; then
     argv+=(--packages "$PRIMARY_PKGS")
+  fi
+  if [ -n "$PRIMARY_DNS" ]; then
+    argv+=(--dns "$PRIMARY_DNS")
   fi
   if [ ${#preset_argv[@]} -gt 0 ]; then
     argv+=("${preset_argv[@]}")

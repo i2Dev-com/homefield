@@ -944,6 +944,30 @@ bp_line="$(grep -n 'run_provision:RUNNER_PREPARE_ONLY=1' "$CALLS" | cut -d: -f1 
 record "...the working VM is provisioned before the base, and the base is not re-registered" "yes/no" \
   "$([ -n "$wp_line" ] && [ -n "$bp_line" ] && [ "$wp_line" -lt "$bp_line" ] && echo yes || echo no)/$(has "$calls" "cmd=re-register")"
 
+# 35b2. --dns reaches the working VM and the base alike (#345): a base left on
+# the old resolver would undo the setting at the next reset.
+printf 'ephemeral=1\nreset_vm=1\n' >"$WORK/state/homefield.state"
+mkbase
+STUB_BASE_PRESENT=1 uprun cmd_upgrade --dns "1.1.1.1 8.8.8.8"
+record "upgrade --dns on a reset VM: the VM and its base get the servers" "0/2/1" \
+  "$rc/$(grep -c '^run_provision:.*RUNNER_DNS=1.1.1.1 8.8.8.8' "$CALLS")/$(grep -c '^run_provision:RUNNER_PREPARE_ONLY=1.*RUNNER_DNS=1.1.1.1 8.8.8.8' "$CALLS")"
+: >"$WORK/state/homefield.state"
+uprun cmd_upgrade --dns ""
+record "upgrade --dns '': passed on as empty, which clears it" "0/1" "$rc/$(grep -c '^run_provision:.*RUNNER_DNS=$' "$CALLS")"
+uprun cmd_upgrade
+record "upgrade without --dns: nothing passed, so the VM keeps its servers" "0/0" "$rc/$(grep -c RUNNER_DNS "$CALLS")"
+uprun cmd_upgrade --dns dns.example.com
+record "upgrade --dns with a name: refused before the runner is stopped" "nonzero/yes/0" \
+  "$(nonzero "$rc")/$(has "$out" "--dns takes IP addresses separated by spaces, got: dns.example.com")/$(grep -cE 'run_provision|stop' "$CALLS")"
+: >"$WORK/state/homefield.state"
+hrun cmd_install --url https://github.com/acme --org --ephemeral --reset-vm --dns "1.1.1.1 2606:4700::1111"
+record "install --reset-vm --dns: the prepare-only run and the registration both get it" "0/2/1" \
+  "$rc/$(grep -c '^run_provision:.*RUNNER_DNS=1.1.1.1 2606:4700::1111' "$CALLS")/$(grep -c '^run_provision:.*RUNNER_PREPARE_ONLY=1.*RUNNER_DNS=' "$CALLS")"
+: >"$WORK/state/homefield.state"
+hrun cmd_install --url https://github.com/acme --org --dns "1.1.1.1,8.8.8.8"
+record "install --dns with a comma list: refused before anything is created" "nonzero/yes/0" \
+  "$(nonzero "$rc")/$(has "$out" "--dns takes IP addresses")/$(grep -cE 'limactl:create|run_provision' "$CALLS")"
+
 # 35c. upgrade --reset-vm with a base: the switch turning on still upgrades
 # the base (the early check validates it, the tail upgrades it)
 rm -rf "$WORK/state"/*

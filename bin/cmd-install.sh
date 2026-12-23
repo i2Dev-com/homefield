@@ -737,7 +737,21 @@ preset_saved_drops() {
   printf '%s' "$drops"
 }
 
+# check_dns <option value>: --dns takes IP addresses, or nothing to go back to
+# the Mac's resolver. A typo stops here, before a VM is created or a runner
+# stopped; provision.sh parses the addresses strictly.
+check_dns() {
+  local addr addrs=()
+  [[ "$1" != *$'\n'* ]] || die "--dns: separate addresses with spaces, on one line"
+  read -ra addrs <<<"$1"
+  for addr in ${addrs[@]+"${addrs[@]}"}; do
+    [[ "$addr" =~ ^[0-9]+(\.[0-9]+){3}$ || "$addr" =~ ^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]+$ ]] ||
+      die "--dns takes IP addresses separated by spaces, got: $addr"
+  done
+}
+
 cmd_install() {
+  local dns="" dns_set=0
   local url="" label="" name="" group="" packages="" packages_set=0 cpus="" memory="" autostart=1 replace=0 ephemeral=0 cmd=install
   local job_cleanup=0 job_cleanup_set=0
   local auto_route=0 auto_route_set=0
@@ -754,6 +768,7 @@ cmd_install() {
       --name) name="${2:?--name needs a value}"; shift 2 ;;
       --group) group="${2:?--group needs a value}"; shift 2 ;;
       --packages) packages="${2?--packages needs a value (may be empty)}"; packages_set=1; shift 2 ;;
+      --dns) dns="${2?--dns needs a value (may be empty)}"; dns_set=1; shift 2 ;;
       --preset) presets+=("${2:?--preset needs a value}"); shift 2 ;;
       --cpus) cpus="${2:?--cpus needs a value}"; shift 2 ;;
       --memory) memory="${2:?--memory needs a value}"; shift 2 ;;
@@ -776,6 +791,7 @@ cmd_install() {
       *) die "${cmd}: unknown option $1 (see bin/homefield help)" ;;
     esac
   done
+  check_dns "$dns"
   # A preset that does not exist stops here: nothing has been created yet.
   [ ${#presets[@]} -eq 0 ] || load_presets ${presets[@]+"${presets[@]}"}
   # --reset-vm only makes sense for an ephemeral runner: the reset is driven
@@ -882,6 +898,7 @@ cmd_install() {
     fi
     local args=()
     [ "$packages_set" = 1 ] && args+=(--packages "$packages")
+    [ "$dns_set" = 1 ] && args+=(--dns "$dns")
     local p
     for p in ${presets[@]+"${presets[@]}"}; do args+=(--preset "$p"); done
     [ "$job_cleanup_set" = 1 ] && args+=("$([ "$job_cleanup" = 1 ] && echo --job-cleanup || echo --no-job-cleanup)")
@@ -908,6 +925,7 @@ cmd_install() {
   local env=(RUNNER_URL="$url" RUNNER_NAME="$name")
   [ -n "$label" ] && env+=(RUNNER_LABEL="$label")
   [ -n "$group" ] && env+=(RUNNER_GROUP="$group")
+  [ "$dns_set" = 1 ] && env+=(RUNNER_DNS="$dns")
   if [ ${#presets[@]} -gt 0 ]; then
     # Presets add to whatever the VM already had, and --packages adds to both.
     local extra="" merged=""
@@ -977,6 +995,7 @@ cmd_install() {
     elif [ "$packages_set" = 1 ]; then
       penv+=(RUNNER_EXTRA_PACKAGES="$packages")
     fi
+    [ "$dns_set" = 1 ] && penv+=(RUNNER_DNS="$dns")
     log "provisioning ${INSTANCE} (prepare-only: the base VM ${RESET_BASE} is cloned from this state)"
     run_provision "" RUNNER_PREPARE_ONLY=1 ${penv[@]+"${penv[@]}"}
     log "stopping ${INSTANCE} to clone the base VM ${RESET_BASE} from it"
@@ -1160,6 +1179,7 @@ upgrade_single() {
   elif [ "$packages_set" = 1 ]; then
     env+=(RUNNER_EXTRA_PACKAGES="$packages")
   fi
+  [ "$UP_DNS_SET" = 1 ] && env+=(RUNNER_DNS="$UP_DNS")
   if [ "$UP_JOB_CLEANUP_SET" = 1 ]; then
     env+=(RUNNER_JOB_CLEANUP="$UP_JOB_CLEANUP")
   fi
@@ -1246,6 +1266,7 @@ upgrade_single() {
     elif [ "$packages_set" = 1 ]; then
       benv+=(RUNNER_EXTRA_PACKAGES="$packages")
     fi
+    [ "$UP_DNS_SET" = 1 ] && benv+=(RUNNER_DNS="$UP_DNS")
     if [ "$UP_JOB_CLEANUP_SET" = 1 ]; then
       benv+=(RUNNER_JOB_CLEANUP="$UP_JOB_CLEANUP")
     fi
@@ -1263,13 +1284,13 @@ upgrade_single() {
   runner_back
 }
 
-# parse_upgrade_args: the --packages/--preset/--force options, into
-# UP_PACKAGES/UP_PACKAGES_SET/UP_FORCE/UP_PRESETS. cmd_upgrade runs it once
-# for the early refusal (#182) and hands the same arguments to vm_dispatch;
-# upgrade_single runs it again for the values — one parser, so the two can
-# never disagree about what the options are.
+# parse_upgrade_args: upgrade's options, into the UP_* variables. cmd_upgrade
+# runs it once for the early refusal (#182) and hands the same arguments to
+# vm_dispatch; upgrade_single runs it again for the values — one parser, so
+# the two can never disagree about what the options are.
 parse_upgrade_args() {
   UP_PACKAGES="" UP_PACKAGES_SET=0 UP_FORCE=0
+  UP_DNS="" UP_DNS_SET=0
   UP_JOB_CLEANUP="" UP_JOB_CLEANUP_SET=0
   UP_AUTO_ROUTE="" UP_AUTO_ROUTE_SET=0
   UP_RESET_VM="" UP_RESET_VM_SET=0
@@ -1279,6 +1300,12 @@ parse_upgrade_args() {
       --packages)
         [ $# -ge 2 ] || die "--packages needs a value (may be empty)"
         UP_PACKAGES="$2" UP_PACKAGES_SET=1
+        shift 2
+        ;;
+      --dns)
+        [ $# -ge 2 ] || die "--dns needs a value (may be empty)"
+        check_dns "$2"
+        UP_DNS="$2" UP_DNS_SET=1
         shift 2
         ;;
       --preset)

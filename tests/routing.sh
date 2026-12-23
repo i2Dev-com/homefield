@@ -842,6 +842,7 @@ case "$1" in
           # the demand scaler's reads of the primary's guest (#291): the
           # saved extra packages, and the provisioning hooks it carries
           # (per-VM: one VM carries hooks, another does not)
+          *50-homefield.conf*) printf '%s' "${GUEST_DNS-}" ;;
           *extra-packages*) [ -n "${EXTRA_PKGS:-}" ] && printf '%s\n' "$EXTRA_PKGS" || : ;;
           *provision.d*)
             case "$vm" in
@@ -1750,6 +1751,14 @@ tharness_env+=(EXTRA_PKGS='docker-buildx ghcli')
 tharness fleet_watch_tick
 record "the primary's saved extra packages go on the spare's install" \
   "0/scale_exec install --instance homefield-scale --url https://github.com/acme --label homefield-ci --group Default --auto-route --packages docker-buildx ghcli --cpus 6 --memory 5" \
+  "$rc/$(grep '^scale_exec install ' "$calls")"
+
+tick_env
+reset_scale
+tharness_env+=(GUEST_DNS='1.1.1.1 8.8.8.8')
+tharness fleet_watch_tick
+record "the primary's DNS servers go on the spare's install (#345)" \
+  "0/scale_exec install --instance homefield-scale --url https://github.com/acme --label homefield-ci --group Default --auto-route --dns 1.1.1.1 8.8.8.8 --cpus 6 --memory 5" \
   "$rc/$(grep '^scale_exec install ' "$calls")"
 
 tick_env

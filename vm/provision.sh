@@ -31,6 +31,11 @@
 #                 separated. Saved in the guest, so later runs keep them
 #                 without passing it again; setting it replaces the saved
 #                 list, and setting it empty clears it (nothing is removed).
+#   RUNNER_DNS    DNS servers for the guest, as IP addresses separated by
+#                 spaces, asked instead of the Mac's resolver. Off by default.
+#                 Saved in the guest: a later run without it keeps them, and
+#                 setting it empty goes back to the Mac's resolver. See
+#                 docs/runbook.md, "DNS in the VM", for what it costs.
 #   RUNNER_JOB_CLEANUP
 #                 1 adds the runner's job-completed hook: after every job,
 #                 /usr/local/sbin/homefield-job-cleanup removes stopped
@@ -175,6 +180,18 @@ check_packages() {
 }
 read -ra requested_packages <<<"${RUNNER_EXTRA_PACKAGES:-}"
 check_packages RUNNER_EXTRA_PACKAGES ${requested_packages[@]+"${requested_packages[@]}"}
+# Addresses only: systemd-resolved skips an entry it cannot parse with no more
+# than a journal line, which would leave the old resolver in use.
+if [[ "${RUNNER_DNS:-}" == *$'\n'* ]]; then
+  echo "provision.sh: RUNNER_DNS: separate addresses with spaces, on one line" >&2
+  exit 1
+fi
+read -ra dns_servers <<<"${RUNNER_DNS:-}"
+if [ ${#dns_servers[@]} -gt 0 ] &&
+  ! python3 -c 'import ipaddress, sys; [ipaddress.ip_address(a) for a in sys.argv[1:]]' "${dns_servers[@]}" 2>/dev/null; then
+  echo "provision.sh: RUNNER_DNS must be IP addresses separated by spaces, got: $RUNNER_DNS" >&2
+  exit 1
+fi
 # The job-completed hook is a switch, not a list: only 1 or 0 is meaningful,
 # and anything else would be read as off below without saying so.
 if [ -n "${RUNNER_JOB_CLEANUP+set}" ] && [ "$RUNNER_JOB_CLEANUP" != "1" ] && [ "$RUNNER_JOB_CLEANUP" != "0" ]; then
@@ -613,6 +630,65 @@ if [ "$move" = "1" ]; then
 elif [ "$prepare" != 1 ] && [ ! -f "$RUNNER_HOME/.runner" ] && [ -z "$RUNNER_TOKEN" ]; then
   echo "provision.sh: first registration needs RUNNER_TOKEN on stdin" >&2
   exit 1
+fi
+
+# ── DNS ─────────────────────────────────────────────────────────────────────
+# The guest's only resolver is Lima's gateway, so it inherits whatever the
+# Mac's network answers, a filtering router included (#345). RUNNER_DNS sends
+# every name to the given servers instead (Domains=~.), except names under the
+# link's own search domains. Opt-in, because a name only the Mac's network
+# knows then stops resolving. The drop-in is also the saved setting: a run
+# without RUNNER_DNS leaves it alone. Before the packages: apt needs DNS.
+dns_dropin="/etc/systemd/resolved.conf.d/50-homefield.conf"
+# dns_put <content>: the drop-in with that content, or none when it is empty.
+dns_put() {
+  if [ -n "$1" ]; then
+    install -d -m 755 "${dns_dropin%/*}"
+    printf '%s\n' "$1" >"$dns_dropin"
+    chmod 644 "$dns_dropin"
+  else
+    rm -f "$dns_dropin"
+  fi
+  systemctl restart systemd-resolved
+}
+# dns_resolves <name>: whether the guest gets an IPv4 address for it. Retried,
+# because resolved has only just restarted.
+dns_resolves() {
+  local try
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep 2
+    timeout 10 resolvectl query -4 --cache=no "$1" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+if [ -n "${RUNNER_DNS+set}" ]; then
+  dns_want=""
+  if [ ${#dns_servers[@]} -gt 0 ]; then
+    dns_want="# Written by HomeField's provision.sh (RUNNER_DNS); a later run replaces it.
+[Resolve]
+DNS=${dns_servers[*]}
+Domains=~."
+  fi
+  dns_had=""
+  [ ! -f "$dns_dropin" ] || dns_had="$(cat "$dns_dropin")"
+  if [ "$dns_want" != "$dns_had" ]; then
+    dns_put "$dns_want"
+    # The names this runner cannot work without: github.com serves the runner
+    # binary, and the registration's host is where it takes jobs from.
+    dns_url="$RUNNER_URL"
+    if [ -z "$dns_url" ] && [ -f "$RUNNER_HOME/.runner" ]; then
+      dns_url="$(registered_url)"
+    fi
+    dns_host="${dns_url#https://}"
+    dns_host="${dns_host%%/*}"
+    for name in github.com "${dns_host:-github.com}"; do
+      if [ -n "$dns_want" ] && ! dns_resolves "$name"; then
+        dns_put "$dns_had"
+        echo "provision.sh: RUNNER_DNS: ${name} does not resolve through ${dns_servers[*]}; the previous DNS setting is back" >&2
+        exit 1
+      fi
+    done
+  fi
 fi
 
 # ── Packages ────────────────────────────────────────────────────────────────
