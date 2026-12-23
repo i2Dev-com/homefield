@@ -141,9 +141,10 @@ which IANA reserves and always serves, IPv4 only:
 |---|---|---|
 | `ok` | Both resolve | Nothing. A resolver that filters other names still says `ok`: compare `dig <name>` with `dig @1.1.1.1 <name>` inside the VM. |
 | `filtered` | GitHub resolves, `example.com` does not | Fix the network's resolver, or give the VM its own servers (below). |
+| `no-github` | `example.com` resolves, the GitHub host does not | The runner cannot take jobs. With `--dns` set, those servers do not know the host: name others, or go back to the Mac's resolver (below). |
 | `down` | Neither resolves | Check the Mac's network first. With `--dns` set, check that the network lets the VM reach those servers on port 53. |
 
-Neither one fails `diagnose`: the network is at fault, not the VM.
+None of them fails `diagnose`: the network is at fault, not the VM.
 
 To give the VM its own servers, or go back to the Mac's resolver:
 
@@ -155,8 +156,9 @@ bin/homefield upgrade --instance homefield --dns ""
 `install` takes `--dns` too. It is saved in the VM
 (`/etc/systemd/resolved.conf.d/50-homefield.conf`) and survives upgrades,
 `--reset-vm` resets and restarts, and a spare the demand scaler creates gets
-the same servers. If GitHub does not resolve through the new servers,
-provisioning stops and puts the previous setting back.
+the same servers. If GitHub does not resolve through the new servers, the
+command stops and puts the previous setting back; an `install` stopped that way
+has registered nothing and can be run again.
 
 It is off by default because it has a cost:
 
@@ -165,6 +167,13 @@ It is off by default because it has a cost:
   containers those search domains do not help either: Docker asks the listed
   servers directly. If jobs need internal names, list a server that knows them.
 - **Whoever runs the servers sees every name your jobs look up.**
+
+One case it does not cover: an Alpine container started with a plain
+`docker run` asks the Mac's resolver too and takes whichever answer comes
+first, so a filtered name still fails there. Pass the server to that container
+(`docker run --dns 1.1.1.1 ...`). Job and service containers are not affected,
+nor are images built on glibc, such as Debian's
+([#367](https://github.com/i2Dev-com/homefield/issues/367)).
 
 A drop-in of your own in that directory is left alone, but systemd-resolved
 adds its `DNS=` servers to these.

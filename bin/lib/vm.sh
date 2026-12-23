@@ -836,20 +836,21 @@ runner_extra_packages() { guest sh -c 'cat /etc/homefield/extra-packages 2>/dev/
 # uses the Mac's resolver.
 runner_dns() { guest sh -c 'sed -n "s/^DNS=//p" /etc/systemd/resolved.conf.d/50-homefield.conf 2>/dev/null || true'; }
 
-# dns_state <GitHub host>: what the VM's resolver answers, as one word. ok;
-# filtered: the GitHub host resolves but example.com, which IANA reserves and
-# always serves, does not (#345: a router answering NXDOMAIN for it); down:
-# neither does; unknown: the VM could not be asked. IPv4 answers only, since
-# the case that was seen still had AAAA records, and not a blocker's 0.0.0.0.
-# Bounded by dig's own timeouts.
+# dns_state <GitHub host>: what the VM's resolver answers, as one word. ok:
+# the GitHub host and example.com, which IANA reserves and always serves, both
+# resolve. filtered: only the GitHub host does (#345: a router answering
+# NXDOMAIN for example.com). no-github: only example.com does. down: neither.
+# unknown: the VM could not be asked. IPv4 answers only, since the case that
+# was seen still had AAAA records, and not a blocker's 0.0.0.0.
 dns_state() {
   local answer
   # shellcheck disable=SC2016  # the guest's shell expands the snippet, not this one
-  answer="$(guest sh -c 'command -v dig >/dev/null || { echo unknown; exit 0; }
-    a() { dig +time=2 +tries=2 +short "$1" A 2>/dev/null | grep -E "^[0-9]+[.][0-9.]+$" | grep -Evq "^(0|127)[.]"; }
-    if a example.com; then echo ok; elif a "$1"; then echo filtered; else echo down; fi' sh "$1" 2>/dev/null)" || answer=""
+  answer="$(guest sh -c 'a() { timeout 8 getent ahostsv4 "$1" | grep -Evq "^(0|127)[.]"; }
+    if a "$1"; then
+      if a example.com; then echo ok; else echo filtered; fi
+    elif a example.com; then echo no-github; else echo down; fi' sh "$1" 2>/dev/null)" || answer=""
   case "$answer" in
-    ok | filtered | down) printf '%s' "$answer" ;;
+    ok | filtered | no-github | down) printf '%s' "$answer" ;;
     *) printf unknown ;;
   esac
 }

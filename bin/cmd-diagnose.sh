@@ -203,6 +203,9 @@ dg_collect_dns() {
     filtered)
       dg_warn "DNS in VM ${INSTANCE} answers ${host} but not example.com, so ${using} filters public names and jobs that need one fail; bin/homefield upgrade --instance ${INSTANCE} --dns \"<ip> <ip>\" uses other servers (docs/runbook.md, \"DNS in the VM\")"
       ;;
+    no-github)
+      dg_warn "DNS in VM ${INSTANCE} answers example.com but not ${host}, so the runner cannot reach GitHub (asked through ${using}); bin/homefield upgrade --instance ${INSTANCE} --dns \"<ip> <ip>\" uses other servers, and --dns \"\" the Mac's resolver (docs/runbook.md, \"DNS in the VM\")"
+      ;;
     down)
       dg_warn "DNS in VM ${INSTANCE} answers neither ${host} nor example.com (asked through ${using}); the network may be down (docs/runbook.md, \"DNS in the VM\")"
       ;;
@@ -587,7 +590,7 @@ dg_render_human() {
       [ -z "$DG_DNS_SERVERS" ] || using="$DG_DNS_SERVERS"
       case "$DG_DNS" in
         ok) echo "  - DNS: $(color_wrap 1 ok) (${using})" ;;
-        filtered | down) echo "  - DNS: $(color_wrap 2 "$DG_DNS") (${using})" ;;
+        filtered | no-github | down) echo "  - DNS: $(color_wrap 2 "$DG_DNS") (${using})" ;;
         *) echo "  - DNS: unknown (could not be checked)" ;;
       esac
     else

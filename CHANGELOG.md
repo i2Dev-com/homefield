@@ -38,7 +38,11 @@ today.
   back. Servers that cannot resolve GitHub are refused and the previous
   setting restored. `diagnose` checks for the fault and reports it as a note
   (`vm.dns` in `--json`), so it never rolls an update back. See the runbook,
-  "DNS in the VM".
+  "DNS in the VM"; Alpine containers on Docker's default bridge are not
+  covered yet (#367).
+
+- Fixed: `provision.sh` stopped by a signal runs its recovery step, as a
+  failed run does. It could skip it, leaving a runner it had stopped offline.
 
 - Fixed: the demand scaler creates a spare that carries the primary's
   provisioning hooks (#332). A primary whose `provision.d` holds exactly

@@ -737,16 +737,36 @@ preset_saved_drops() {
   printf '%s' "$drops"
 }
 
+# ip_address <text>: whether it is an IPv4 or IPv6 address. Pure bash: python3
+# is not a given on the Mac.
+ip_address() {
+  local octet part parts=() n=0 h='[0-9A-Fa-f]{1,4}'
+  if [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    for octet in "${BASH_REMATCH[@]:1}"; do
+      [[ "$octet" =~ ^(0|[1-9][0-9]{0,2})$ ]] && [ "$octet" -le 255 ] || return 1
+    done
+    return 0
+  fi
+  [[ "$1" =~ ^(${h}(:${h})*)?(::)?(${h}(:${h})*)?$ ]] || return 1
+  IFS=: read -ra parts <<<"$1"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    [ -z "$part" ] || n=$((n + 1))
+  done
+  case "$1" in
+    *::*) [ "$n" -le 7 ] ;;
+    *) [ "$n" = 8 ] ;;
+  esac
+}
+
 # check_dns <option value>: --dns takes IP addresses, or nothing to go back to
 # the Mac's resolver. A typo stops here, before a VM is created or a runner
-# stopped; provision.sh parses the addresses strictly.
+# stopped.
 check_dns() {
   local addr addrs=()
   [[ "$1" != *$'\n'* ]] || die "--dns: separate addresses with spaces, on one line"
   read -ra addrs <<<"$1"
   for addr in ${addrs[@]+"${addrs[@]}"}; do
-    [[ "$addr" =~ ^[0-9]+(\.[0-9]+){3}$ || "$addr" =~ ^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]+$ ]] ||
-      die "--dns takes IP addresses separated by spaces, got: $addr"
+    ip_address "$addr" || die "--dns takes IP addresses separated by spaces, got: $addr"
   done
 }
 
@@ -925,7 +945,6 @@ cmd_install() {
   local env=(RUNNER_URL="$url" RUNNER_NAME="$name")
   [ -n "$label" ] && env+=(RUNNER_LABEL="$label")
   [ -n "$group" ] && env+=(RUNNER_GROUP="$group")
-  [ "$dns_set" = 1 ] && env+=(RUNNER_DNS="$dns")
   if [ ${#presets[@]} -gt 0 ]; then
     # Presets add to whatever the VM already had, and --packages adds to both.
     local extra="" merged=""
@@ -969,6 +988,15 @@ cmd_install() {
     esac
   fi
 
+  # On its own and first: no token has entered the VM and no registration is
+  # recorded, so after a refusal the same install can run again, and the base
+  # below is cloned with the setting in it.
+  if [ "$dns_set" = 1 ]; then
+    log "setting the DNS servers of ${INSTANCE}: ${dns:-none, the resolver of this Mac}"
+    PROVISION_CMD=set-dns run_provision "" RUNNER_URL="$url" RUNNER_DNS="$dns" ||
+      die "${cmd}: the VM's DNS servers were not changed (see above); nothing was registered. Run this again with other --dns servers, or without --dns"
+  fi
+
   if [ "$reset_vm" = 1 ]; then
     # The base VM: this install is provisioned unregistered first (provision.sh
     # RUNNER_PREPARE_ONLY), cloned to <instance>-base while stopped, and only
@@ -995,7 +1023,6 @@ cmd_install() {
     elif [ "$packages_set" = 1 ]; then
       penv+=(RUNNER_EXTRA_PACKAGES="$packages")
     fi
-    [ "$dns_set" = 1 ] && penv+=(RUNNER_DNS="$dns")
     log "provisioning ${INSTANCE} (prepare-only: the base VM ${RESET_BASE} is cloned from this state)"
     run_provision "" RUNNER_PREPARE_ONLY=1 ${penv[@]+"${penv[@]}"}
     log "stopping ${INSTANCE} to clone the base VM ${RESET_BASE} from it"
@@ -1248,6 +1275,11 @@ upgrade_single() {
     if [ -z "$bstatus" ] || ! is_reset_base "$RESET_BASE"; then
       die "upgrade: no reset base VM ${RESET_BASE} (or it is not a HomeField reset base); the working VM is upgraded, but the reset cannot run until the base is back. Rebuild it: bin/homefield reset --instance ${INSTANCE} (it deletes the base too), then bin/homefield install --ephemeral --reset-vm --instance ${INSTANCE} — or pass --no-reset-vm to drop the reset"
     fi
+    # The working VM's servers, given in this command or an earlier one: the
+    # next reset replaces that VM with a clone of the base.
+    local base_dns
+    base_dns="$(runner_dns)" ||
+      die "upgrade: could not read the DNS servers of ${INSTANCE}; it is upgraded, but its base VM ${RESET_BASE} is not. Retry: bin/homefield upgrade --instance ${INSTANCE} (safe to re-run)"
     INSTANCE="$RESET_BASE"
     if ! ensure_vm "" ""; then
       limactl stop "$RESET_BASE" </dev/null 2>/dev/null || true
@@ -1266,7 +1298,7 @@ upgrade_single() {
     elif [ "$packages_set" = 1 ]; then
       benv+=(RUNNER_EXTRA_PACKAGES="$packages")
     fi
-    [ "$UP_DNS_SET" = 1 ] && benv+=(RUNNER_DNS="$UP_DNS")
+    benv+=(RUNNER_DNS="$base_dns")
     if [ "$UP_JOB_CLEANUP_SET" = 1 ]; then
       benv+=(RUNNER_JOB_CLEANUP="$UP_JOB_CLEANUP")
     fi

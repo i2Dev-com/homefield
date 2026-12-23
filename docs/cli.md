@@ -131,8 +131,8 @@ produce, and print nothing else on stdout.
 ```
 
 `vm.dns.state` is `ok`, `filtered` (the GitHub host resolves in the VM,
-`example.com` does not), `down` (neither does), `unknown` or `skipped`;
-`filtered`, `down` and `unknown` are warnings, not problems. `servers` lists
+`example.com` does not), `no-github` (the other way round), `down` (neither
+does), `unknown` or `skipped`; all but `ok` and `skipped` are warnings, not problems. `servers` lists
 what `--dns` set, and is empty when the VM uses the Mac's resolver
 ([DNS in the VM](runbook.md#dns-in-the-vm)).
 
