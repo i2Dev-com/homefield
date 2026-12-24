@@ -41,6 +41,13 @@ today.
   "DNS in the VM"; Alpine containers on Docker's default bridge are not
   covered yet (#367).
 
+- Fixed: running the test suites on a Mac that uses HomeField no longer
+  deletes its sleep/wake agent (#369). `tests/uninstall.sh` ran the real
+  uninstall with the caller's `HOME`. `tests/run-suites.sh` now gives every
+  suite a throwaway `HOME` and fails one that touches the LaunchAgents in it.
+  If you ran the suites before this, `homefield upgrade --instance <name>
+  --auto-route` puts the agent back.
+
 - Fixed: `provision.sh` stopped by a signal runs its recovery step, as a
   failed run does. It could skip it, leaving a runner it had stopped offline.
 

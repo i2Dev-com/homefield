@@ -13,6 +13,13 @@
 # so the log reads like the sequential loop this replaced, with one
 # ::group:: per suite. A failing suite does not stop the others: every
 # failure is reported, and the exit status is 1 when any failed.
+# Suites named as arguments run instead of the whole list.
+#
+# No suite gets the caller's HOME (#369). Each runs with a throwaway one that
+# holds decoy LaunchAgents, and fails if it changes them or calls launchctl
+# without a stub of its own: on a Mac that uses HomeField, that suite would
+# have taken down the real agents. The decoys are not valid plists, so even
+# the real launchctl, reached by its full path, has nothing to act on.
 # DOCS_ONLY=true runs only the release-refs check, as CI's docs-only
 # short-circuit did before this script existed.
 set -uo pipefail
@@ -36,7 +43,8 @@ case "$concurrency" in '' | *[!0-9]*) concurrency=4 ;; esac
 [ "$concurrency" -le 8 ] || concurrency=8
 
 suites=""
-for suite in routing-guard/tests/run.sh tests/*.sh; do
+[ $# -gt 0 ] || set -- routing-guard/tests/run.sh tests/*.sh
+for suite in "$@"; do
   case "$suite" in
     tests/lib.sh | tests/fakes.sh | tests/run-suites.sh) continue ;;
   esac
@@ -46,6 +54,17 @@ done
 work="$(mktemp -d)" || exit 1
 trap 'rm -rf "$work"' EXIT
 export WORKDIR="$work"
+unset HOMEFIELD_LAUNCH_AGENTS_DIR
+
+# Only where there is a launchctl to shadow: on Linux the suites must keep
+# seeing none.
+if command -v launchctl >/dev/null 2>&1; then
+  mkdir "$work/bin" || exit 1
+  # shellcheck disable=SC2016  # expands when the stub runs
+  printf '#!/bin/sh\necho "launchctl $*" >>"$HOME/launchctl-calls"\n' >"$work/bin/launchctl"
+  chmod +x "$work/bin/launchctl" || exit 1
+  export PATH="$work/bin:$PATH"
+fi
 
 # The pool: xargs keeps $concurrency suites running, feeding the next one
 # as a worker frees. Each suite writes its own log, exit code, and wall
@@ -59,9 +78,26 @@ printf '%s\n' $suites |
     suite="$1"
     base="${suite//\//.}"
     log="$WORKDIR/$base.log"
+    home="$WORKDIR/$base.home"
+    agents="$home/Library/LaunchAgents"
+    mkdir -p "$agents"
+    for name in route-watcher update webhook; do
+      echo "decoy $name" >"$agents/com.homefield.$name.plist"
+    done
+    cp -R "$agents" "$home.before"
     t0=$(date +%s)
-    bash "$suite" >"$log" 2>&1
-    echo "$?" >"$WORKDIR/$base.rc"
+    HOME="$home" bash "$suite" >"$log" 2>&1
+    rc=$?
+    if ! diff -r "$home.before" "$agents" >>"$log" 2>&1; then
+      echo "run-suites: $suite changed the LaunchAgents under its HOME; give it a scratch HOME" >>"$log"
+      rc=1
+    fi
+    if [ -e "$home/launchctl-calls" ]; then
+      cat "$home/launchctl-calls" >>"$log"
+      echo "run-suites: $suite called launchctl without a stub of its own" >>"$log"
+      rc=1
+    fi
+    echo "$rc" >"$WORKDIR/$base.rc"
     echo $(( $(date +%s) - t0 )) >"$WORKDIR/$base.time"
     ' _
 
