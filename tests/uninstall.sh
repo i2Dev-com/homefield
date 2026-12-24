@@ -52,6 +52,7 @@ case "$1" in
           esac ;;
 esac'
 stub chown 'exit 0'
+stub launchctl 'echo "launchctl $*" >>"$LOG"'
 # gh api --hostname <host> -X DELETE <scope>/actions/runners/<id>: the
 # host-side deregistration. FAIL_GH_DELETE makes it fail (GitHub refusing,
 # or no network), the way a real gh failure reaches the command.
@@ -79,8 +80,8 @@ esac'
 # one FAIL_UNINSTALL names: a disable that fails has disabled the unit, the
 # other steps fail without doing their part.
 fresh() {
-  rm -rf "${work:?}/runner" "$units" "$work/log" "$work/lima"
-  mkdir -p "$home" "$units" "$work/stage"
+  rm -rf "${work:?}/runner" "$units" "$work/log" "$work/lima" "${work:?}/home"
+  mkdir -p "$home" "$units" "$work/stage" "$work/home"
   # What the tool's copy places in the guest: provision.sh with its paths in
   # the scratch tree, at the staged path (HOMEFIELD_STAGE_DIR, #185).
   sed -e "s|/opt/actions-runner|$home|g" -e "s|/etc/systemd/system|$units|g" \
@@ -134,7 +135,9 @@ EOF
 # VM unless UNINSTALL_ARGS is set (to nothing, to delete it). The guest answers
 # unless GUEST_MODE is fail (the call fails) or silent (it succeeds and says
 # nothing), or FAIL_ON is set and the call's arguments contain it. The probes
-# are the real ones.
+# are the real ones. HOME is a scratch folder: uninstall removes the sleep/wake
+# agent when no VM in the state folder wants it, and the scratch state never has
+# one, so with the caller's HOME it deleted that Mac's own agent (#369).
 cat >"$work/harness.sh" <<EOF
 HOMEFIELD_SOURCE_ONLY=1
 . "$ROOT/bin/homefield"
@@ -156,6 +159,7 @@ cmd_uninstall \${UNINSTALL_ARGS---keep-vm}
 EOF
 run() {
   out="$(PATH="$stubs:$PATH" LOG="$work/log" HOME_DIR="$home" UNITS="$units" \
+    HOME="$work/home" HOMEFIELD_LAUNCH_AGENTS_DIR="" \
     LIMA_HOME="$work/lima" HOMEFIELD_STATE_DIR="$work/state" "$@" bash "$work/harness.sh" 2>&1 </dev/null)"
   rc=$?
 }
@@ -405,21 +409,29 @@ echo "the scaler's dark record goes with the VM (#331):"
 # A dark line is a wake request: left behind for the VM just deleted, it
 # holds the route watcher agent installed (route_watcher_needed counts
 # every line) and has the tick wake a VM that is gone. Uninstall prunes
-# the scaler's records with the VM. HOME is a scratch dir here, so the
-# plist paths the agent removal reads cannot reach the machine's own
-# LaunchAgents.
+# the scaler's records with the VM.
 fresh
-mkdir -p "$work/home" "$work/state/route-watcher"
+mkdir -p "$work/state/route-watcher"
 printf 'homefield|https://github.com/org/repo|homefield-ci|7\n' >"$work/state/route-watcher/scale-dark"
 printf 'other|https://github.com/org/other|homefield-ci|8\n' >>"$work/state/route-watcher/scale-dark"
-run env HOME="$work/home" UNINSTALL_ARGS=
+run env UNINSTALL_ARGS=
 record "uninstall prunes the deleted VM's dark line, another VM's stays" "0/no/yes" \
   "$rc/$(grep -q '^homefield|' "$work/state/route-watcher/scale-dark" && echo yes || echo no)/$(grep -q '^other|' "$work/state/route-watcher/scale-dark" && echo yes || echo no)"
 fresh
-mkdir -p "$work/home" "$work/state/route-watcher"
+mkdir -p "$work/state/route-watcher"
 printf 'homefield|https://github.com/org/repo|homefield-ci|7\n' >"$work/state/route-watcher/scale-dark"
-run env HOME="$work/home"
+run env
 record "--keep-vm: the dark line stays, the VM is still there" "0/yes" \
   "$rc/$(grep -q '^homefield|' "$work/state/route-watcher/scale-dark" && echo yes || echo no)"
+
+echo "the sleep/wake agent goes when no VM wants it (#369):"
+fresh
+rm -rf "${work:?}/state/route-watcher"
+plist="$work/home/Library/LaunchAgents/com.homefield.route-watcher.plist"
+mkdir -p "$(dirname "$plist")"
+: >"$plist"
+run env UNINSTALL_ARGS=
+record "the agent under HOME is unloaded and deleted" "0/1/gone" \
+  "$rc/$(logged "launchctl unload -w $plist")/$([ -e "$plist" ] && echo kept || echo gone)"
 
 summary

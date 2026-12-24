@@ -37,6 +37,7 @@ bash tests/lock.sh                 # the per-Mac locks: owners, take-over, relea
 bash tests/runner-name.sh          # RUNNER_NAME and RUNNER_GROUP validation
 bash tests/start-stop.sh           # `homefield start` and `homefield stop`
 bash tests/status-json.sh          # `homefield status --json`
+bash tests/suite-isolation.sh      # run-suites.sh fails a suite that touches the LaunchAgents
 bash tests/run-suites.sh           # all of the above in a bounded worker pool, as CI runs them
 shellcheck --severity=info bin/homefield install.sh bin/cmd-*.sh bin/lib/*.sh \
   tools/tap-release.sh \
@@ -57,6 +58,11 @@ Suites source `tests/lib.sh` for `record`, `summary`, `provision_verdict`,
 a shared helper only when its semantics genuinely differ (workspace-owner's
 file-based `has`, preflight's multiline one) — otherwise add or change it once
 in `lib.sh`.
+
+A suite must never act on the caller's `HOME` or LaunchAgents: point `HOME` at
+a scratch folder and stub `launchctl`. `run-suites.sh` runs each suite with a
+throwaway `HOME` and fails one that touches the agents in it, but a suite run
+on its own has no such guard.
 
 ## Conventions
 
