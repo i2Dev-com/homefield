@@ -86,11 +86,11 @@ agents that drive the tool without a human in the loop. The guides:
 | `HOMEFIELD_WEBHOOK_TUNNEL` | The cloudflared tunnel name the receiver runs (default `homefield-webhook`) |
 | `HOMEFIELD_WEBHOOK_READ_TIMEOUT` | Seconds a connection may sit between reads before the receiver closes it (default 10); bounds what a peer that declares a body and never sends it can hold |
 | `HOMEFIELD_WEBHOOK_MAX_CONNECTIONS` | Concurrent connections the receiver serves (default 32); excess connections are closed before a thread is spent on them; a value below 1 is not a usable cap and falls back to the default |
+| `HOMEFIELD_SOURCE_ONLY=1` | Internal: source `bin/homefield` for its functions, run nothing |
 
 The `HOMEFIELD_WATCH_*`, `HOMEFIELD_SCALE_*` and `HOMEFIELD_WEBHOOK_*` variables set when `install`/`upgrade --auto-route` or `webhook setup` runs are baked into the LaunchAgent's plist environment, so the agent runs with the tuning the installer chose (launchd does not inherit a shell's environment).
 
 A later `install`/`upgrade --auto-route` keeps each `HOMEFIELD_WATCH_*` and `HOMEFIELD_SCALE_*` value the installed route watcher already has when your shell does not set that variable, and prints what it kept. A value set in the shell replaces it. To go back to a default, set the variable to nothing: `HOMEFIELD_SCALE_MAX= homefield upgrade --auto-route`. The same command refreshes an installed webhook receiver, which takes these settings from your shell or else from the route watcher, so both run one policy. `HOMEFIELD_STATE_DIR` and `LIMA_HOME` are not kept: set them on every run if you use them. Removing the agent (`--no-auto-route` on the last VM that uses it, `uninstall`, `reset`) discards its settings.
-| `HOMEFIELD_SOURCE_ONLY=1` | Internal: source `bin/homefield` for its functions, run nothing |
 
 ## Machine-readable output (`--json`)
 
