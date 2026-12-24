@@ -1248,7 +1248,7 @@ upgrade_single() {
           # port the receiver has actually been serving, so that is the
           # fallback.
           [ -n "$wh_port" ] ||
-            wh_port="$(plist_env "$(webhook_plist_path)" HOMEFIELD_WEBHOOK_PORT)"
+            wh_port="$(plist_env "$(webhook_plist_path)" HOMEFIELD_WEBHOOK_PORT || true)"
           webhook_agent_install "${wh_port:-8787}" refresh ||
             echo "homefield: the webhook receiver's agent could not be refreshed; its scaler policy is stale (re-run 'homefield webhook setup --hostname <fqdn>')" >&2
         fi

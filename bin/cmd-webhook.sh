@@ -258,7 +258,7 @@ webhook_agent_install() {
       env_val="$(webhook_config_get tunnel || true)"
     fi
     if [ -z "$env_val" ] && [ -n "$refresh" ]; then
-      env_val="$(plist_env "$plist" "$env_var")"
+      env_val="$(plist_env "$plist" "$env_var")" || return 1
     fi
     agent_env_add "$env_var" "$env_val"
   done
@@ -272,7 +272,9 @@ webhook_agent_install() {
   # a plain shell still inherits the policy the fleet runs under.
   for env_var in $TICK_ENV_VARS; do
     env_val="${!env_var:-}"
-    [ -n "$env_val" ] || env_val="$(plist_env "$(route_watcher_plist_path)" "$env_var")"
+    if [ -z "$env_val" ]; then
+      env_val="$(plist_env "$(route_watcher_plist_path)" "$env_var")" || return 1
+    fi
     agent_env_add "$env_var" "$env_val"
   done
   launch_agent_write_python "$plist" com.homefield.webhook "$log" "$ROOT/bin/webhook-receiver.py" || {

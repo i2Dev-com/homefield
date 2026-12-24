@@ -19,10 +19,22 @@ xml_escape() {
 # key, or nothing when it does not. A refresh (upgrade --auto-route calls
 # webhook_agent_install again) must not drop a setting the setup baked and
 # this shell does not carry: a lost tunnel name or state dir would
-# silently point the receiver somewhere else.
+# silently point the receiver somewhere else. A plist edited with `defaults
+# write` is binary: it is converted first, and one that cannot be is a failure,
+# so that a caller about to rewrite the file does not take it for "not set".
 plist_env() {
+  local magic="" xml
   [ -f "$1" ] || return 0
-  sed -n "/<key>$2<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" "$1" |
+  IFS= read -r -n 6 magic <"$1" || true
+  if [ "$magic" = bplist ]; then
+    xml="$(plutil -convert xml1 -o - "$1" 2>/dev/null)" || {
+      echo "homefield: could not read the settings saved in $1; it was left as it is (delete it to start from the defaults)" >&2
+      return 1
+    }
+  else
+    xml="$(cat "$1")" || return 1
+  fi
+  printf '%s\n' "$xml" | sed -n "/<key>$2<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" |
     sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
 }
 
@@ -41,6 +53,26 @@ agent_env_add() {
 agent_env_from_shell() {
   local name
   for name in "$@"; do agent_env_add "$name" "${!name:-}"; done
+}
+
+# agent_env_from_shell_or_plist <plist> <name...>: agent_env_add for each
+# variable, as this shell has it or, when the shell does not set it, as the
+# installed plist bakes it. Set but empty counts as set: it adds nothing, which
+# is how a baked setting goes back to its default. Each kept value is logged, or
+# a tuning from an old install would keep applying unseen. Fails when the plist
+# cannot be read.
+agent_env_from_shell_or_plist() {
+  local plist="$1" name value
+  shift
+  for name in "$@"; do
+    if [ -n "${!name+x}" ]; then
+      value="${!name}"
+    else
+      value="$(plist_env "$plist" "$name")" || return 1
+      [ -z "$value" ] || log "kept ${name}=${value} from the installed agent (run again with ${name}= to go back to the default)"
+    fi
+    agent_env_add "$name" "$value"
+  done
 }
 
 # launch_agent_write <plist> <label> <log> <schedule> <program> [arg...]: write

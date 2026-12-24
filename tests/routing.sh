@@ -1542,6 +1542,72 @@ record "...the scaler's tuning reaches the agent the same way" "yes/yes/yes/yes/
   "$(grep -A1 '<key>HOMEFIELD_SCALE_INTERVAL</key>' "$plist_env" | grep -q '<string>90</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_SCALE_WAIT</key>' "$plist_env" | grep -q '<string>600</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_SCALE_IDLE</key>' "$plist_env" | grep -q '<string>1800</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_SCALE_MAX</key>' "$plist_env" | grep -q '<string>6</string>' && echo yes || echo no)/$(grep -A1 '<key>HOMEFIELD_SCALE_TICK_BUDGET</key>' "$plist_env" | grep -q '<string>3600</string>' && echo yes || echo no)"
 iharness_env=()
 
+# A re-run from a shell that does not set them keeps the baked settings
+# (#365), in the webhook receiver's agent too; a value in the shell replaces
+# one, and an empty value drops it.
+baked() { # <plist> <key>
+  sed -n "/<key>$2<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" "$1"
+}
+tuning() { # <plist>: every setting, in one order
+  local key all=""
+  for key in SCALE_INTERVAL SCALE_WAIT SCALE_IDLE SCALE_MAX SCALE_TICK_BUDGET SCALE_ZERO \
+    WATCH_WAKE_WAIT WATCH_WAKE_ROUNDS WATCH_WAKE_BACKOFF WATCH_SLEEP_BUDGET WATCH_WAKE_BUDGET; do
+    all="$all/$(baked "$1" "HOMEFIELD_$key")"
+  done
+  printf '%s' "${all#/}"
+}
+wh_plist="$work/home/Library/LaunchAgents/com.homefield.webhook.plist"
+rm -f "$plist_env"
+iharness_env=(HOMEFIELD_SCALE_INTERVAL=90 HOMEFIELD_SCALE_WAIT=600 HOMEFIELD_SCALE_IDLE=1800 HOMEFIELD_SCALE_MAX=2 \
+  HOMEFIELD_SCALE_TICK_BUDGET=3600 HOMEFIELD_SCALE_ZERO=1 HOMEFIELD_WATCH_WAKE_WAIT=9 HOMEFIELD_WATCH_WAKE_ROUNDS=4 \
+  HOMEFIELD_WATCH_WAKE_BACKOFF=11 HOMEFIELD_WATCH_SLEEP_BUDGET=7 HOMEFIELD_WATCH_WAKE_BUDGET=300 LIMA_HOME=/elsewhere)
+iharness cmd_install --url https://github.com/acme --org --auto-route
+record "a first install from a shell with settings: nothing is reported as kept" "no" "$(has "$out" 'from the installed agent')"
+printf '    <key>HOMEFIELD_WEBHOOK_PORT</key>\n    <string>18787</string>\n' >"$wh_plist"
+iharness_env=(STUB_REG=0)
+iharness cmd_upgrade --auto-route
+record "a plain upgrade --auto-route keeps every baked setting" "0 90/600/1800/2/3600/1/9/4/11/7/300" "$rc $(tuning "$plist_env")"
+record "...in the webhook receiver's agent too (it reads no watcher budgets)" "90/600/1800/2/3600/1/9/4/11//" "$(tuning "$wh_plist")"
+record "...and says so, with the way back to the default" "yes" \
+  "$(has "$out" 'kept HOMEFIELD_SCALE_MAX=2 from the installed agent (run again with HOMEFIELD_SCALE_MAX= to go back to the default)')"
+record "...but not LIMA_HOME: the agent watches the VMs this command works on" "" "$(baked "$plist_env" LIMA_HOME)"
+iharness_env=()
+iharness cmd_install --url https://github.com/acme --org --auto-route
+record "a plain install --auto-route keeps them the same way" "0 90/600/1800/2/3600/1/9/4/11/7/300" "$rc $(tuning "$plist_env")"
+iharness_env=(STUB_REG=0 HOMEFIELD_SCALE_MAX=6 HOMEFIELD_SCALE_ZERO=)
+iharness cmd_upgrade --auto-route
+record "a shell value replaces a baked one, an empty one drops it, the rest stay" "0 90/600/1800/6/3600//9/4/11/7/300" "$rc $(tuning "$plist_env")"
+record "...in both agents" "90/600/1800/6/3600//9/4/11//" "$(tuning "$wh_plist")"
+# `defaults write` leaves a binary plist: it is converted, not taken for one
+# without settings, and left alone when it cannot be.
+cat >"$stubs/plutil" <<'EOF'
+#!/usr/bin/env python3
+import os, plistlib, sys
+if os.environ.get("PLUTIL_FAIL"):
+    sys.exit(1)
+with open(sys.argv[-1], "rb") as f:
+    sys.stdout.buffer.write(plistlib.dumps(plistlib.load(f)))
+EOF
+sed -i.bak "1s|.*|#!$(command -v python3)|" "$stubs/plutil" && rm -f "$stubs/plutil.bak"
+chmod +x "$stubs/plutil"
+rm -f "$wh_plist"
+to_binary='import plistlib, sys
+d = plistlib.load(open(sys.argv[1], "rb"))
+plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_BINARY)'
+python3 -c "$to_binary" "$plist_env"
+iharness_env=(STUB_REG=0)
+iharness cmd_upgrade --auto-route
+record "a binary plist keeps its settings too" "0 90/600/1800/6/3600//9/4/11/7/300" "$rc $(tuning "$plist_env")"
+python3 -c "$to_binary" "$plist_env"
+cp "$plist_env" "$work/plist-before"
+iharness_env=(STUB_REG=0 PLUTIL_FAIL=1)
+iharness cmd_upgrade --auto-route
+record "...one that cannot be read is left as it is, and the command says so" "yes/yes" \
+  "$(cmp -s "$plist_env" "$work/plist-before" && echo yes || echo no)/$(has "$out" 'could not read the settings saved in')"
+rm -f "$plist_env" "$stubs/plutil"
+iharness_env=()
+iharness cmd_install --url https://github.com/acme --org --auto-route
+
 # The scaler's own subprocess installs a spare with --auto-route: the agent
 # supervising the tick is already installed, and reloading it would stop the
 # helper mid-install (launchctl unload stops the job). It is left as it is.
