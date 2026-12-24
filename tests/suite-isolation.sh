@@ -46,6 +46,12 @@ record "...and adding one" "1/yes" "$rc/$(has "$out" 'changed the LaunchAgents')
 drive 'launchctl unload -w x || true'
 record "calling launchctl fails the run, and the machine's is not reached" "1/yes/0" \
   "$rc/$(has "$out" 'called launchctl without a stub')/$(called launchctl)"
+drive 'HOME=/nonexistent launchctl load -w x'
+record "...also from a suite with a HOME of its own" "1/yes/0" \
+  "$rc/$(has "$out" 'called launchctl without a stub')/$(called launchctl)"
+drive 'env -i PATH="$PATH" HOME=/nonexistent launchctl list'
+record "...and under env -i" "1/yes/0" \
+  "$rc/$(has "$out" 'called launchctl without a stub')/$(called launchctl)"
 drive 'PATH="$OWN_BIN:$PATH" launchctl list'
 record "a suite with its own launchctl stub passes" "0" "$rc"
 

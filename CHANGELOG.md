@@ -46,7 +46,10 @@ today.
   uninstall with the caller's `HOME`. `tests/run-suites.sh` now gives every
   suite a throwaway `HOME` and fails one that touches the LaunchAgents in it.
   If you ran the suites before this, `homefield upgrade --instance <name>
-  --auto-route` puts the agent back.
+  --auto-route` puts the agent back. It reads the agent's settings from your
+  shell, so set the `HOMEFIELD_SCALE_*`, `HOMEFIELD_WATCH_*`,
+  `HOMEFIELD_STATE_DIR` and `LIMA_HOME` values you installed with first
+  (#365).
 
 - Fixed: `provision.sh` stopped by a signal runs its recovery step, as a
   failed run does. It could skip it, leaving a runner it had stopped offline.

@@ -58,13 +58,8 @@ unset HOMEFIELD_LAUNCH_AGENTS_DIR
 
 # Only where there is a launchctl to shadow: on Linux the suites must keep
 # seeing none.
-if command -v launchctl >/dev/null 2>&1; then
-  mkdir "$work/bin" || exit 1
-  # shellcheck disable=SC2016  # expands when the stub runs
-  printf '#!/bin/sh\necho "launchctl $*" >>"$HOME/launchctl-calls"\n' >"$work/bin/launchctl"
-  chmod +x "$work/bin/launchctl" || exit 1
-  export PATH="$work/bin:$PATH"
-fi
+export SHADOW_LAUNCHCTL=""
+if command -v launchctl >/dev/null 2>&1; then SHADOW_LAUNCHCTL=1; fi
 
 # The pool: xargs keeps $concurrency suites running, feeding the next one
 # as a worker frees. Each suite writes its own log, exit code, and wall
@@ -85,6 +80,15 @@ printf '%s\n' $suites |
       echo "decoy $name" >"$agents/com.homefield.$name.plist"
     done
     cp -R "$agents" "$home.before"
+    # The log path is written into the stub: suites set a HOME of their own
+    # and run the tool under env -i, so neither may decide where it logs.
+    calls="$WORKDIR/$base.launchctl"
+    if [ -n "$SHADOW_LAUNCHCTL" ]; then
+      mkdir "$WORKDIR/$base.bin"
+      printf "#!/bin/sh\necho \"launchctl \$*\" >>\"%s\"\n" "$calls" >"$WORKDIR/$base.bin/launchctl"
+      chmod +x "$WORKDIR/$base.bin/launchctl"
+      PATH="$WORKDIR/$base.bin:$PATH"
+    fi
     t0=$(date +%s)
     HOME="$home" bash "$suite" >"$log" 2>&1
     rc=$?
@@ -92,8 +96,8 @@ printf '%s\n' $suites |
       echo "run-suites: $suite changed the LaunchAgents under its HOME; give it a scratch HOME" >>"$log"
       rc=1
     fi
-    if [ -e "$home/launchctl-calls" ]; then
-      cat "$home/launchctl-calls" >>"$log"
+    if [ -e "$calls" ]; then
+      cat "$calls" >>"$log"
       echo "run-suites: $suite called launchctl without a stub of its own" >>"$log"
       rc=1
     fi
