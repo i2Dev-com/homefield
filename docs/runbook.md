@@ -1021,7 +1021,9 @@ completes the column with two sides, one of them opt-in.
 
 **Scale to zero** — off until `HOMEFIELD_SCALE_ZERO=1` is baked into the
 agent's plist (set it when you run `install`/`upgrade --auto-route`, the
-way the other `HOMEFIELD_SCALE_*` reach the agent) — lets the tick stop
+way the other `HOMEFIELD_SCALE_*` reach the agent; later runs keep it, and
+`HOMEFIELD_SCALE_ZERO= homefield upgrade --auto-route` turns it back off)
+— lets the tick stop
 the fleet's own VMs (the ones it did not create) after the same idle
 cooldown the secondaries use, through the real `stop`: the automatic
 fallback flips the VM's routed repositories to hosted first, so the dark

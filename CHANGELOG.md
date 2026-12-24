@@ -51,6 +51,13 @@ today.
   `HOMEFIELD_STATE_DIR` and `LIMA_HOME` values you installed with first
   (#365).
 
+- Fixed: `install` and `upgrade --auto-route` keep the `HOMEFIELD_SCALE_*` and
+  `HOMEFIELD_WATCH_*` settings already saved in the sleep/wake agent when the
+  shell does not set them, and print what they kept (#365). They used to go
+  back to the defaults silently, in the webhook receiver too. Unsetting a
+  variable therefore no longer resets it: set it to nothing instead, as in
+  `HOMEFIELD_SCALE_MAX= homefield upgrade --auto-route`.
+
 - Fixed: `provision.sh` stopped by a signal runs its recovery step, as a
   failed run does. It could skip it, leaving a runner it had stopped offline.
 

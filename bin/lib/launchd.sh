@@ -43,6 +43,25 @@ agent_env_from_shell() {
   for name in "$@"; do agent_env_add "$name" "${!name:-}"; done
 }
 
+# agent_env_from_shell_or_plist <plist> <name...>: agent_env_add for each
+# variable, as this shell has it or, when the shell does not set it, as the
+# installed plist bakes it. Set but empty counts as set: it adds nothing, which
+# is how a baked setting goes back to its default. Each kept value is logged, or
+# a tuning from an old install would keep applying unseen.
+agent_env_from_shell_or_plist() {
+  local plist="$1" name value
+  shift
+  for name in "$@"; do
+    if [ -n "${!name+x}" ]; then
+      value="${!name}"
+    else
+      value="$(plist_env "$plist" "$name")"
+      [ -z "$value" ] || log "kept ${name}=${value} from the installed agent (run again with ${name}= to go back to the default)"
+    fi
+    agent_env_add "$name" "$value"
+  done
+}
+
 # launch_agent_write <plist> <label> <log> <schedule> <program> [arg...]: write
 # the plist. <schedule> is keep-alive (started at load, restarted when it ends)
 # or the seconds between runs. The environment is this shell's PATH — launchd's
