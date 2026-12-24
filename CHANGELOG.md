@@ -56,7 +56,7 @@ today.
   shell does not set them, and print what they kept (#365). They used to go
   back to the defaults silently, in the webhook receiver too. Unsetting a
   variable therefore no longer resets it: set it to nothing instead, as in
-  `HOMEFIELD_SCALE_MAX= homefield upgrade --auto-route`.
+  `HOMEFIELD_SCALE_MAX= homefield upgrade --instance <name> --auto-route`.
 
 - Fixed: `provision.sh` stopped by a signal runs its recovery step, as a
   failed run does. It could skip it, leaving a runner it had stopped offline.

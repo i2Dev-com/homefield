@@ -547,7 +547,7 @@ route_watcher_install() {
   agent_env_from_shell HOMEFIELD_STATE_DIR LIMA_HOME
   # shellcheck disable=SC2086  # a list of names
   agent_env_from_shell_or_plist "$plist" HOMEFIELD_WATCH_SLEEP_BUDGET \
-    HOMEFIELD_WATCH_WAKE_BUDGET $TICK_ENV_VARS
+    HOMEFIELD_WATCH_WAKE_BUDGET $TICK_ENV_VARS || return 1
   launch_agent_write_python "$plist" com.homefield.route-watcher "$log" "$ROOT/bin/route-watcher.py" || {
     echo "homefield: could not write ${plist}; the route watcher was not installed" >&2
     return 1

@@ -1578,8 +1578,35 @@ iharness_env=(STUB_REG=0 HOMEFIELD_SCALE_MAX=6 HOMEFIELD_SCALE_ZERO=)
 iharness cmd_upgrade --auto-route
 record "a shell value replaces a baked one, an empty one drops it, the rest stay" "0 90/600/1800/6/3600//9/4/11/7/300" "$rc $(tuning "$plist_env")"
 record "...in both agents" "90/600/1800/6/3600//9/4/11//" "$(tuning "$wh_plist")"
+# `defaults write` leaves a binary plist: it is converted, not taken for one
+# without settings, and left alone when it cannot be.
+cat >"$stubs/plutil" <<'EOF'
+#!/usr/bin/env python3
+import os, plistlib, sys
+if os.environ.get("PLUTIL_FAIL"):
+    sys.exit(1)
+with open(sys.argv[-1], "rb") as f:
+    sys.stdout.buffer.write(plistlib.dumps(plistlib.load(f)))
+EOF
+sed -i.bak "1s|.*|#!$(command -v python3)|" "$stubs/plutil" && rm -f "$stubs/plutil.bak"
+chmod +x "$stubs/plutil"
 rm -f "$wh_plist"
+to_binary='import plistlib, sys
+d = plistlib.load(open(sys.argv[1], "rb"))
+plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_BINARY)'
+python3 -c "$to_binary" "$plist_env"
+iharness_env=(STUB_REG=0)
+iharness cmd_upgrade --auto-route
+record "a binary plist keeps its settings too" "0 90/600/1800/6/3600//9/4/11/7/300" "$rc $(tuning "$plist_env")"
+python3 -c "$to_binary" "$plist_env"
+cp "$plist_env" "$work/plist-before"
+iharness_env=(STUB_REG=0 PLUTIL_FAIL=1)
+iharness cmd_upgrade --auto-route
+record "...one that cannot be read is left as it is, and the command says so" "yes/yes" \
+  "$(cmp -s "$plist_env" "$work/plist-before" && echo yes || echo no)/$(has "$out" 'could not read the settings saved in')"
+rm -f "$plist_env" "$stubs/plutil"
 iharness_env=()
+iharness cmd_install --url https://github.com/acme --org --auto-route
 
 # The scaler's own subprocess installs a spare with --auto-route: the agent
 # supervising the tick is already installed, and reloading it would stop the
