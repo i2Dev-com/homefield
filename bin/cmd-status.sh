@@ -117,12 +117,30 @@ ST_CREATED="" ST_STATUS="" ST_REG="unknown" ST_GH="not_checked" ST_GH_STATUS=""
 ST_SVC="unknown" ST_UNIT="" ST_JOB="unknown" ST_VER="" ST_NPM="unknown"
 ST_PKGS_STATE="unknown" ST_PKGS="" ST_ASKFAIL=0 ST_REMOVED=0
 ST_LB_STATE="unknown" ST_LB_DETAIL=""
+ST_DARK=0 ST_DARK_URL="" ST_DARK_DAYS=""
+
+# st_collect_dark: a stopped VM cannot be asked for its runner, but the demand
+# scaler recorded it before it stopped the VM. GitHub removes a runner that
+# stays away too long, and a VM that is down is exactly that one (#368).
+st_collect_dark() {
+  local on=0
+  scale_dark_lookup "$INSTANCE" || return 0
+  ST_DARK=1 ST_DARK_URL="$DARK_HIT_URL" ST_DARK_DAYS="$DARK_HIT_DAYS"
+  runner_on_github "$DARK_HIT_URL" "$DARK_HIT_ID" || on=$?
+  case "$on" in
+    0) ST_GH="listed"; ST_GH_STATUS="$RUNNER_GH_STATUS" ;;
+    1) ST_GH="not_listed"; ST_REMOVED=1 ;;
+    3) ST_GH="timeout" ;;
+    *) ST_GH="not_checked" ;;
+  esac
+}
 
 st_collect() {
   ST_CREATED=""; ST_STATUS=""; ST_REG="unknown" ST_GH="not_checked" ST_GH_STATUS=""
   ST_SVC="unknown" ST_UNIT="" ST_JOB="unknown" ST_VER="" ST_NPM="unknown"
   ST_PKGS_STATE="unknown" ST_PKGS=""; ST_ASKFAIL=0; ST_REMOVED=0
   ST_LB_STATE="unknown"; ST_LB_DETAIL=""
+  ST_DARK=0; ST_DARK_URL=""; ST_DARK_DAYS=""
   # The runner's details too: fleet status collects several VMs in one
   # process, and a name, URL or id read for a previous VM must not stand in
   # for this one's when it cannot be asked.
@@ -139,7 +157,10 @@ st_collect() {
     return 0
   fi
   ST_CREATED="yes"
-  [ "$ST_STATUS" = "Running" ] || return 0
+  if [ "$ST_STATUS" != "Running" ]; then
+    [ "$ST_STATUS" != "Stopped" ] || st_collect_dark
+    return 0
+  fi
   loopback_recorded_state
   ST_LB_STATE="$LB_RECORDED_STATE"
   ST_LB_DETAIL="$LB_RECORDED_DETAIL"
@@ -200,6 +221,33 @@ st_render_ephemeral() {
   fi
 }
 
+# st_render_dark: the lines for a VM the demand scaler stopped.
+st_render_dark() {
+  local ago=""
+  [ "$ST_DARK" = 1 ] || return 0
+  case "$ST_DARK_DAYS" in
+    '') ;;
+    0) ago=" less than a day ago" ;;
+    1) ago=" 1 day ago" ;;
+    *) ago=" ${ST_DARK_DAYS} days ago" ;;
+  esac
+  echo "scaler: stopped it when idle${ago}"
+  case "$ST_GH" in
+    listed) echo "github: listed (${ST_GH_STATUS})" ;;
+    not_listed)
+      echo "github: NOT listed: GitHub removes runners that have not connected for more than 14 days."
+      echo "  Register it again: $(removed_recovery "$ST_DARK_URL" "")"
+      return 0
+      ;;
+    timeout) echo "github: not checked (timed out after ${GH_TIMEOUT}s; the network may be down)" ;;
+    *) echo "github: not checked (needs gh with admin access to ${ST_DARK_URL})" ;;
+  esac
+  # The scaler should have woken it by now; past that, the owner has to.
+  if [ -n "$ST_DARK_DAYS" ] && [ "$ST_DARK_DAYS" -gt "$SCALE_KEEPALIVE_DAYS" ]; then
+    echo "  GitHub removes a runner after 14 days without connecting: bin/homefield start --instance ${INSTANCE}"
+  fi
+}
+
 st_render_human() {
   if [ -z "$ST_CREATED" ] && [ -z "$ST_STATUS" ]; then
     echo "VM ${INSTANCE}: unknown (could not ask Lima)"
@@ -210,7 +258,10 @@ st_render_human() {
     return 0
   fi
   echo "VM ${INSTANCE}: ${ST_STATUS}"
-  [ "$ST_STATUS" = "Running" ] || return 0
+  if [ "$ST_STATUS" != "Running" ]; then
+    st_render_dark
+    return 0
+  fi
   case "$ST_LB_STATE" in
     verified) echo "loopback: verified" ;;
     not-verified) echo "loopback: not verified" ;;
@@ -301,9 +352,9 @@ st_render_json() {
     healthy=false
   elif [ "$ST_CREATED" = "no" ]; then
     : # a VM that does not exist is a clean answer, as the human form's exit 0
-  elif [ "$ST_ASKFAIL" = 1 ]; then
+  elif [ "$ST_ASKFAIL" = 1 ] || [ "$ST_REMOVED" = 1 ]; then
     healthy=false
-  elif [ "$ST_REG" = yes ] && { [ "$ST_REMOVED" = 1 ] || [ "$ST_JOB" = unknown ] || [ "$ST_NPM" != ok ]; }; then
+  elif [ "$ST_REG" = yes ] && { [ "$ST_JOB" = unknown ] || [ "$ST_NPM" != ok ]; }; then
     healthy=false
   fi
   printf '  "healthy": %s,\n' "$healthy"
@@ -384,10 +435,12 @@ status_single() {
     return 1
   fi
   [ "$ST_CREATED" = "no" ] && return 0
+  # Before the VM's own state: a VM the scaler stopped can have lost its
+  # runner too, and it is down either way.
+  [ "$ST_REMOVED" = 0 ] || return 1
   [ "$ST_STATUS" = "Running" ] || return 0
   [ "$ST_ASKFAIL" = 0 ] || return 1
   [ "$ST_REG" = "yes" ] || return 0
-  [ "$ST_REMOVED" = 0 ] || return 1
   [ "$ST_JOB" != unknown ] || return 1
   [ "$ST_NPM" = ok ] || return 1
   return 0

@@ -618,6 +618,7 @@ out="$(load_runner_settings() { echo identity-read >>"$calls"; RS_NAME="" RS_URL
 record "the wake cannot read the runner's identity: six reads, no poll, no restore, fails" "6/0/0/nonzero/yes" \
   "$(called '^identity-read$')/$(called '^wake-poll$')/$(called '^restore:')/$(nonzero "$rc")/$(has "$out" 'could not read its runner identity')"
 # Restore the suite's always-online stub for the sections below.
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
 
 # 16. A stop that exits nonzero but stopped the VM anyway (the fallback's
@@ -984,6 +985,117 @@ record "grow: a spare whose start left it down is reported, its clock untouched"
   "$(nonzero "$rc")/$(has "$out" 'it stays stopped')/$(( $(date +%s) - busy_now ))"
 rm -f "$RECORDS/scale" "$RECORDS/scale-dark" "$RECORDS/scale-primaries" \
   "$HOME/.lima/homefield-1/lima.yaml"
+
+# 32c. A dark VM nothing has wanted for days is started before GitHub removes
+# its runner (#368). ON_RC is runner_on_github's answer: 0 listed, 1 gone, 2
+# not asked. The stamps are the records': the primaries' last-busy field, the
+# scale record's for a secondary.
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+runner_on_github() { echo "on-github:$2" >>"$calls"; RUNNER_GH_STATUS="online"; return "${ON_RC:-0}"; }
+days_ago() { printf '%s' "$(( $(date +%s) - $1 * 86400 ))"; }
+prim() { printf '%s|https://github.com/org/repo|homefield-ci||%s||%s\n' "$1" "$2" "$3" >>"$RECORDS/scale-primaries"; }
+dark() { printf '%s|https://github.com/org/repo|homefield-ci|%s\n' "$1" "$2" >>"$RECORDS/scale-dark"; }
+is_dark() { grep -q "^$1|" "$RECORDS/scale-dark" 2>/dev/null && echo yes || echo no; }
+# fresh: nothing queued, homefield-1 stopped, no records.
+fresh() {
+  rm -f "$RECORDS/scale" "$RECORDS/scale-dark" "$RECORDS/scale-primaries" "$RECORDS/scale-keepalive" \
+    "$HOMEFIELD_STATE_DIR/autoflip" "$HOMEFIELD_STATE_DIR/routing"
+  FLEET_LIST="homefield-1" VM1_STATUS="Stopped" VM2_STATUS="Stopped" VM3_STATUS="Stopped"
+  QUEUED_SINCE="" HOSTED_SINCE="" ZERO_STOPPED="" HOMEFIELD_SCALE_ZERO=""
+  : >"$calls"
+}
+tick() { rc=0; out="$(fleet_watch_tick 2>&1)" || rc=$?; }
+
+fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 6)" 1; tick
+record "keepalive: a VM dark for six days is started with no demand, and its line dropped" "0/1/no" \
+  "$rc/$(called '^scale:start --instance homefield-1$')/$(is_dark homefield-1)"
+record "...and the tick's record says why" "yes" \
+  "$(has "$(cat "$RECORDS/scale-state")" 'last_action=started homefield-1 (to keep its runner registered)')"
+
+fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 5)" 1; tick
+record "keepalive: five days is not due, and GitHub is not asked" "0/0/0" \
+  "$rc/$(called '^scale:start')/$(called '^on-github')"
+
+fresh; prim homefield-1 "$(days_ago 9)" 1; tick
+record "keepalive: a VM stopped by hand (no dark line) stays down" "0/0" "$rc/$(called '^scale:start')"
+
+fresh; dark homefield-1 1; tick
+record "keepalive: a dark VM with no stamp is not started, and the log says so" "0/0/yes" \
+  "$rc/$(called '^scale:start')/$(has "$out" 'no record of when homefield-1 was stopped')"
+
+fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 16)" 1; ON_RC=1; tick; ON_RC=0
+record "keepalive: a runner GitHub removed is not booted; the log has the recovery, the line stays" "0/0/yes/yes/yes" \
+  "$rc/$(called '^scale:start')/$(has "$out" 'no longer lists homefield-1')/$(has "$out" 'bin/homefield reset --instance homefield-1')/$(is_dark homefield-1)"
+
+fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 7)" 1; ON_RC=2; tick; ON_RC=0
+record "keepalive: GitHub not answering starts nothing and fails the tick" "nonzero/0/yes" \
+  "$(nonzero "$rc")/$(called '^scale:start')/$(is_dark homefield-1)"
+
+# One attempt an hour, whatever became of it.
+: >"$calls"; tick
+record "keepalive: no second attempt within the hour" "0/0/0" "$rc/$(called '^on-github')/$(called '^scale:start')"
+printf '%s\n' "$(( $(date +%s) - 3600 ))" >"$RECORDS/scale-keepalive"; tick
+record "...and one after it" "0/1" "$rc/$(called '^scale:start')"
+fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 7)" 1
+printf '%s\n' "$(( $(date +%s) + 9999 ))" >"$RECORDS/scale-keepalive"; tick
+record "...a stamp from the future does not hold it off" "1" "$(called '^scale:start')"
+
+# A secondary's stamp is the scale record's; two due VMs start one per attempt.
+# (homefield-2 is ephemeral in this suite's state_get, so homefield-3.)
+fresh; FLEET_LIST="homefield-1 homefield-3"
+dark homefield-1 1; dark homefield-3 3; prim homefield-1 "$(days_ago 7)" 1
+printf 'homefield-3|homefield-ci|github.com|https://github.com/org/repo||%s\n' "$(days_ago 7)" >"$RECORDS/scale"
+tick
+record "keepalive: two due VMs, one start" "1/yes" "$(called '^scale:start')/$(is_dark homefield-3)"
+fresh; FLEET_LIST="homefield-1 homefield-3"
+dark homefield-1 1; dark homefield-3 3; prim homefield-1 "$(days_ago 7)" 1
+printf 'homefield-3|homefield-ci|github.com|https://github.com/org/repo||%s\n' "$(days_ago 7)" >"$RECORDS/scale"
+START_FAILS="homefield-1"; tick; START_FAILS=""
+record "keepalive: a VM that does not start does not cost the next its turn" "nonzero/yes/1/no" \
+  "$(nonzero "$rc")/$(is_dark homefield-1)/$(called '^scale:start --instance homefield-3$')/$(is_dark homefield-3)"
+record "...and the started secondary's idle clock is reset" "$(date +%s)" "$(cut -d'|' -f6 "$RECORDS/scale")"
+
+fresh; FLEET_LIST="homefield-2"; dark homefield-2 2; prim homefield-2 "$(days_ago 9)" 2; tick
+record "keepalive: an ephemeral VM is left alone" "0/0/0" "$rc/$(called '^scale:start')/$(called '^on-github')"
+
+# With demand in the same tick: one start, the demand's.
+fresh; FLEET_LIST="homefield-1 homefield-3"
+dark homefield-1 1; dark homefield-3 3; prim homefield-1 "$(days_ago 1)" 1; prim homefield-3 "$(days_ago 9)" 3
+printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
+QUEUED_SINCE="$(( $(date +%s) - 1000 ))"; tick
+record "keepalive: a demand start in the tick is the only one" "1/1" \
+  "$(called '^scale:start --instance homefield-1$')/$(called '^scale:start')"
+# A demand side that cannot read GitHub's runs does not hold it off for good.
+fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 7)" 1
+printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/autoflip"
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+out="$(hosted_activity_since() { return 1; }; fleet_watch_tick 2>&1)" || :
+record "keepalive: runs even when the wake side could not read a repository" "yes/1" \
+  "$(has "$out" 'could not read the runs of org/repo')/$(called '^scale:start --instance homefield-1$')"
+fresh; FLEET_LIST="homefield-1 homefield-3"; VM3_STATUS=""
+dark homefield-1 1; prim homefield-1 "$(days_ago 7)" 1; tick
+record "keepalive: a VM whose status cannot be read holds it off" "0" "$(called '^scale:start')"
+
+# The clock starts at the stop, not at the last job: a VM that idled for a
+# week (the Mac was asleep) is stopped, not stopped and started again.
+fresh; VM1_STATUS="Running" HOMEFIELD_SCALE_ZERO=1
+printf 'homefield-1|https://github.com/org/repo|homefield-ci||%s|1|1\n' "$(days_ago 7)" >"$RECORDS/scale-primaries"; tick
+record "keepalive: a VM stopped after a week idle starts its clock at the stop" "1/0/$(date +%s)" \
+  "$(called '^scale:stop')/$(called '^scale:start')/$(cut -d'|' -f5 "$RECORDS/scale-primaries")"
+fresh; FLEET_LIST="homefield-3"; VM3_STATUS="Running"
+printf 'homefield-3|homefield-ci|github.com|https://github.com/org/repo||%s\n' "$(days_ago 7)" >"$RECORDS/scale"
+HOMEFIELD_SCALE_ZERO=1; tick
+record "...a secondary's too" "1/0/$(date +%s)" \
+  "$(called '^scale:stop')/$(called '^scale:start')/$(cut -d'|' -f6 "$RECORDS/scale")"
+
+# What status and diagnose read.
+fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 9)" 1
+INSTANCE="homefield-1"
+record "dark lookup: the recorded url, id and days" "0/https://github.com/org/repo/1/9" \
+  "$(r=0; scale_dark_lookup homefield-1 || r=$?; echo "$r/$DARK_HIT_URL/$DARK_HIT_ID/$DARK_HIT_DAYS")"
+record "...none for a VM the scaler did not stop" "1" "$(r=0; scale_dark_lookup homefield-3 || r=$?; echo "$r")"
+fresh; unset VM3_STATUS
+runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
 
 # 33. hosted_activity_since counts a run only when the consumer's routing
 # expression would have sent it to the local runner (#315): the record's

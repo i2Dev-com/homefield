@@ -43,6 +43,15 @@ today.
   the Mac resolver's "no such name". Other settings in that file, and a `dns`
   of your own, are kept.
 
+- Fixed: scale-to-zero no longer lets GitHub remove a sleeping VM's runner
+  without a word (#368). GitHub drops a runner that has not connected for more
+  than 14 days, which a dark VM reached when another Mac took every job. The
+  scaler now starts such a VM after 6 days, for one idle cooldown, so its
+  runner reconnects. If the runner is already gone, the scaler's log, `status`
+  and `diagnose` say so, with the commands to register it again; `status` then
+  exits 1 for that stopped VM, where it used to exit 0. Not covered: a Mac
+  asleep or off the whole time, and ephemeral runners (one day).
+
 - Fixed: a VM the demand scaler starts is no longer reported as "could not
   start" when it is up and its runner connects a few seconds later (#372). The
   scaler now goes on to its online wait and routes the flipped repositories

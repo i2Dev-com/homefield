@@ -28,7 +28,7 @@ home="$work/home"
 mkdir -p "$stubs" "$home"
 : >"$calls"
 
-for t in awk cat dirname grep mktemp rm sh sleep tr; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+for t in awk cat date dirname grep mktemp rm sh sleep tr; do ln -s "$(command -v "$t")" "$stubs/$t"; done
 
 # A Lima listing the instance when LIMA_STATUS is set, and a second VM when
 # LIMA_SECOND is set. `shell` is the guest: see the header.
@@ -193,6 +193,37 @@ guest_fs unregistered
 stat "${healthy[@]}" -- --instance homefield --json
 record "unregistered: registered false, healthy, exit 0" "False/True/0" \
   "$(json_field "$out" 'd["registered"]')/$(json_field "$out" 'd["healthy"]')/$rc"
+
+# ── a VM the demand scaler stopped (#368) ────────────────────────────────────
+# The guest cannot be asked, so the runner comes from the scaler's records.
+rec="$home/.local/state/homefield/route-watcher"
+mkdir -p "$rec"
+echo 'homefield|https://github.com/acme|homefield-ci|42' >"$rec/scale-dark"
+days_down() { echo "homefield|https://github.com/acme|homefield-ci||$(( $(date +%s) - $1 * 86400 - 60 ))||42" >"$rec/scale-primaries"; }
+days_down 3
+stat "${healthy[@]}" LIMA_STATUS=Stopped GH_RUNNERS='42\toffline\tfalse\n' -- --instance homefield
+record "scaled to zero: the report says who stopped it, and that GitHub lists it" "0/yes" \
+  "$rc/$( [ "$out" = 'VM homefield: Stopped
+scaler: stopped it when idle 3 days ago
+github: listed (offline)' ] && echo yes || echo no )"
+record "...the guest was not asked, which would start it" "0" "$(called '^limactl shell')"
+days_down 9
+stat "${healthy[@]}" LIMA_STATUS=Stopped GH_RUNNERS='42\toffline\tfalse\n' -- --instance homefield
+record "...overdue for its wake: names the limit and the command" "0/yes" \
+  "$rc/$(has "$out" 'after 14 days without connecting: bin/homefield start --instance homefield')"
+days_down 16
+stat "${healthy[@]}" LIMA_STATUS=Stopped GH_RUNNERS='43\tonline\tfalse\n' -- --instance homefield
+record "...GitHub removed its runner: says so with the recovery, exit 1" "1/yes/yes" \
+  "$rc/$(has "$out" 'github: NOT listed')/$(has "$out" 'install --instance homefield --url https://github.com/acme, with the --name, --label and --group')"
+stat "${healthy[@]}" LIMA_STATUS=Stopped GH_RUNNERS='43\tonline\tfalse\n' -- --instance homefield --json
+record "...the same in JSON: not_listed, unhealthy, exit 1" "1/False/not_listed/None" \
+  "$rc/$(json_field "$out" 'd["healthy"]')/$(json_field "$out" 'd["on_github"]["state"]')/$(json_field "$out" 'd["registered"]')"
+stat "${healthy[@]}" LIMA_STATUS=Stopped GH_RUNNERS_FAIL=1 -- --instance homefield --json
+record "...GitHub not answering is not unhealthy" "0/True/not_checked" \
+  "$rc/$(json_field "$out" 'd["healthy"]')/$(json_field "$out" 'd["on_github"]["state"]')"
+rm -rf "${home:?}/.local"
+stat "${healthy[@]}" LIMA_STATUS=Stopped -- --instance homefield
+record "a VM stopped by hand: the one line, GitHub not asked" "0/VM homefield: Stopped/0" "$rc/$out/$(called '^gh api')"
 
 stat "${healthy[@]}" LIMA_STATUS= -- --instance homefield --json
 record "not created: created false, healthy, exit 0" "False/True/0" \
