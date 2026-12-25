@@ -179,14 +179,15 @@ the Mac's resolver, whose "no such name" wins in Alpine images
   that one is kept and containers use it. If Docker does not start with the
   setting (a `--dns` flag on `dockerd`, say), the old file is put back and the
   run says so.
-- Only IPv4 servers are set there, since containers have no IPv6 by default.
-  With IPv6 servers alone, Docker keeps its own list and Alpine containers can
-  still fail on a filtered name.
+- Only IPv4 servers are set there, since containers have no IPv6 by default, and
+  no `127.x`, which in a container is the container itself. With nothing else in
+  `--dns`, Docker keeps its own list and Alpine containers can still fail on a
+  filtered name.
 
 A VM that already had `--dns` gets this on its next `upgrade`.
 
 A drop-in of your own in that directory is left alone, but systemd-resolved
-adds its `DNS=` servers to these.
+adds its `DNS=` servers to these, and containers get them too.
 
 ## Runner group
 

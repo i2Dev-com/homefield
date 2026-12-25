@@ -398,17 +398,28 @@ Domains=~."
 # `dns` setting replaces that list.
 docker_conf="/etc/docker/daemon.json"
 docker_dns_ours="$CONFIG_DIR/docker-dns"  # the servers this script put there
+# The servers of a change Docker was not restarted for yet. A run killed in
+# between leaves it, and the next one finishes the change.
+docker_dns_pending="$CONFIG_DIR/docker-dns.pending"
 docker_conf_had=""
 docker_dns_had=""
 docker_next_failure=""
+# docker_dns_record <servers>: what is ours in daemon.json now, or nothing.
+docker_dns_record() {
+  if [ -n "$1" ]; then echo "$1" >"$docker_dns_ours"; else rm -f "$docker_dns_ours"; fi
+}
+# docker_restart: reset-failed, because systemd refuses a unit that was started
+# a few times in a row, by a hook for example.
+docker_restart() {
+  systemctl reset-failed docker || true
+  systemctl restart docker && rm -f "$docker_dns_pending"
+}
 # docker_dns_revert: the files as they were, and Docker started on them.
-# reset-failed: systemd refuses a unit that was started a few times in a row.
 docker_dns_revert() {
   echo "provision.sh: putting Docker's previous settings back" >&2
-  if [ -n "$docker_conf_had" ]; then cat "$docker_conf_had" >"$docker_conf"; else rm -f "$docker_conf"; fi
-  if [ -n "$docker_dns_had" ]; then echo "$docker_dns_had" >"$docker_dns_ours"; else rm -f "$docker_dns_ours"; fi
-  systemctl reset-failed docker || true
-  systemctl restart docker || {
+  if [ -s "$docker_conf_had" ]; then cat "$docker_conf_had" >"$docker_conf"; else rm -f "$docker_conf"; fi
+  docker_dns_record "$docker_dns_had"
+  docker_restart || {
     echo "provision.sh: could not restart Docker; see journalctl -u docker" >&2
     return 1
   }
@@ -418,54 +429,86 @@ docker_dns_undo() {
   docker_dns_revert || true
   [ -z "$docker_next_failure" ] || "$docker_next_failure"
 }
-# sync_docker_dns: the saved servers into daemon.json, on every full run, so a
-# VM set up before this, or by set-dns, gets them. Every other key is kept, and
-# so is a `dns` this script did not write. IPv4 only: containers on the default
-# bridge have no IPv6, and a list of nothing else would leave them without DNS.
-# Docker is restarted only for a change; it does not reload `dns`.
+# sync_docker_dns: the guest's own servers into daemon.json, on every full run,
+# so a VM set up before this, or by set-dns, gets them. Those are --dns's and
+# any in the user's resolved.conf files, as resolved itself adds them up: what
+# containers got before, less the gateway. Every other key is kept, and so is a
+# `dns` this script did not write. IPv4 only: containers on the default bridge
+# have no IPv6, and a list of nothing else would leave them without DNS. No
+# loopback either: in a container that is the container. Docker is restarted
+# only for a change; it does not reload `dns`.
 sync_docker_dns() {
-  local servers="" verdict next docker_dns_new
-  [ ! -f "$dns_dropin" ] || servers="$(sed -n 's/^DNS=//p' "$dns_dropin")"
+  local servers="" pending="" verdict next new f files=()
+  if [ -f "$dns_dropin" ]; then
+    for f in "${dns_dropin%/*/*}/resolved.conf" "${dns_dropin%/*}"/*.conf; do
+      [ ! -f "$f" ] || files+=("$f")
+    done
+    # An empty DNS= clears the servers before it.
+    servers="$(awk '/^[ \t]*DNS[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); l = ($0 == "") ? "" : l " " $0 } END { print l }' "${files[@]}")"
+  fi
   docker_dns_had=""
   [ ! -f "$docker_dns_ours" ] || docker_dns_had="$(cat "$docker_dns_ours")"
+  if [ -f "$docker_dns_pending" ]; then pending="pending $(cat "$docker_dns_pending")"; fi
   new_tmp
   next="$tmp"
-  verdict="$(python3 - "$docker_conf" "$next" "$docker_dns_had" "$servers" <<'PY'
+  new_tmp
+  docker_conf_had="$tmp"
+  # Prints a verdict and the servers wanted; writes the new file and the one to
+  # go back to (empty: no file).
+  verdict="$(python3 - "$docker_conf" "$next" "$docker_conf_had" "$docker_dns_had" "$pending" "$servers" <<'PY'
 import ipaddress, json, os, sys
-conf, out, ours, servers = sys.argv[1:]
-def ipv4(s):
+conf, out, back, ours, pending, servers = sys.argv[1:]
+def usable(s):
     try:
-        return ipaddress.ip_address(s).version == 4
-    except ValueError:  # 1.1.1.1#name, which resolved takes and Docker does not
+        a = ipaddress.ip_address(s)
+    except ValueError:  # 1.1.1.1:5353, which resolved takes and Docker does not
         return False
-want = [s for s in servers.split() if ipv4(s)]
-text = open(conf, encoding="utf-8").read() if os.path.exists(conf) else ""
+    return a.version == 4 and not a.is_loopback and not a.is_unspecified
+def write(path, d):
+    with open(path, "w", encoding="utf-8") as f:
+        if d:
+            f.write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+# 1.1.1.1#name is resolved's too: the name is for DNS over TLS.
+want = [s for s in dict.fromkeys(s.split("#")[0] for s in servers.split()) if usable(s)]
+raw = open(conf, "rb").read() if os.path.exists(conf) else b""
 try:
+    text = raw.decode("utf-8-sig")
     d = json.loads(text) if text.strip() else {}
 except ValueError:
     d = None
 if not isinstance(d, dict):
-    print("unreadable" if want or ours else "same")
+    print("unreadable" if want or ours else "none")
     sys.exit()
 now = d.get("dns")
-if now is not None and now != ours.split():
-    print("theirs" if want and now != want else "same")
-elif (now or []) == want:
-    print("same")
+if now is not None and now not in (ours.split(), pending.split()[1:]):
+    print("theirs" if want and now != want else "theirs-too")
+    sys.exit()
+rest = {k: v for k, v in d.items() if k != "dns"}
+if (now or []) == want and not pending:
+    print(" ".join(["same"] + want))
+    sys.exit()
+write(out, {**rest, "dns": want} if want else rest)
+if pending:  # Docker never ran with this one: going back is without it
+    write(back, rest)
 else:
-    d.pop("dns", None)
-    if want:
-        d["dns"] = want
-    with open(out, "w", encoding="utf-8") as f:
-        if d:
-            f.write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
-    print(" ".join(["change"] + want))
+    open(back, "wb").write(raw)
+print(" ".join(["change"] + want))
 PY
 )"
+  new="${verdict#* }"
+  [ "$new" != "$verdict" ] || new=""
   case "$verdict" in
-    same) return 0 ;;
-    theirs)
-      echo "provision.sh: ${docker_conf} has a dns setting of its own; containers keep using it, not ${servers}" >&2
+    none) return 0 ;;
+    same*)
+      docker_dns_record "$new"
+      return 0
+      ;;
+    theirs*)
+      # Not ours any more, whatever was recorded.
+      docker_dns_record ""
+      rm -f "$docker_dns_pending"
+      [ "$verdict" != theirs ] ||
+        echo "provision.sh: ${docker_conf} has a dns setting of its own; containers keep using it, not the DNS servers of this VM" >&2
       return 0
       ;;
     unreadable)
@@ -473,25 +516,19 @@ PY
       return 0
       ;;
   esac
-  docker_conf_had=""
-  if [ -f "$docker_conf" ]; then
-    new_tmp
-    docker_conf_had="$tmp"
-    cat "$docker_conf" >"$docker_conf_had"
-  fi
+  [ -z "$pending" ] || docker_dns_had=""
   docker_next_failure="$on_failure"
   on_failure=docker_dns_undo
+  echo "$new" >"$docker_dns_pending"
   if [ -s "$next" ]; then
     install -d -m 755 "${docker_conf%/*}"
     cat "$next" >"$docker_conf"
   else
     rm -f "$docker_conf"
   fi
-  docker_dns_new="${verdict#change}"
-  docker_dns_new="${docker_dns_new# }"
-  if [ -n "$docker_dns_new" ]; then echo "$docker_dns_new" >"$docker_dns_ours"; else rm -f "$docker_dns_ours"; fi
-  echo "provision.sh: restarting Docker with the DNS servers for containers: ${docker_dns_new:-the ones of this VM}"
-  if ! systemctl restart docker; then
+  docker_dns_record "$new"
+  echo "provision.sh: restarting Docker with the DNS servers for containers: ${new:-the ones of this VM}"
+  if ! docker_restart; then
     # Such as a --dns flag of the user's on dockerd, which it does not take
     # together with the setting. Docker worked before, so go on with that.
     on_failure="$docker_next_failure"
@@ -880,7 +917,6 @@ if [ -n "${RUNNER_EXTRA_PACKAGES+set}" ]; then
   printf '%s\n' ${extra_packages[@]+"${extra_packages[@]}"} >"$CONFIG_DIR/extra-packages"
 fi
 systemctl enable --now docker
-sync_docker_dns
 
 # ── Runner user ─────────────────────────────────────────────────────────────
 # Not the Lima login user; the runner is its own user, with its own
@@ -904,6 +940,8 @@ for hook in "$CONFIG_DIR"/provision.d/*.sh; do
     exit 1
   fi
 done
+# After the hooks: one of them may write daemon.json itself.
+sync_docker_dns
 
 # ── Runner binary ───────────────────────────────────────────────────────────
 # Download and verify *before* touching the running service, so a bad pin or a

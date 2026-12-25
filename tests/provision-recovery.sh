@@ -598,7 +598,7 @@ echo "Docker's DNS servers (#367):"
 djson="$work/docker/daemon.json"
 # docker_now: daemon.json on one line, and how often Docker was restarted.
 docker_now() { printf '%s %s' "$(tr -d ' \n' <"$djson" 2>/dev/null || echo none)" "$(grep -c '^systemctl restart docker$' "$work/state.log" || true)"; }
-fresh_docker() { fresh_dns; rm -rf "${work:?}/docker" "$work/etc/docker-dns" "$work/state.failed-docker"; rm -f "$dropin"; mkdir -p "$work/docker"; [ $# -eq 0 ] || printf '%s\n' "$1" >"$djson"; }
+fresh_docker() { fresh_dns; rm -rf "${work:?}/docker" "$work/etc/docker-dns" "$work/etc/docker-dns.pending" "$work/state.failed-docker" "$work/systemd/resolved.conf.d"; rm -f "$dropin"; mkdir -p "$work/docker"; [ $# -eq 0 ] || printf '%s\n' "$1" >"$djson"; }
 fresh_docker
 run
 rc=$?
@@ -614,10 +614,10 @@ record "a later run: kept, no second restart" '0 {"dns":["9.9.9.9","1.1.1.1"]} 1
 run_dns "8.8.8.8"
 rc=$?
 record "other servers: replaced" '0 {"dns":["8.8.8.8"]} 2' "$rc $(docker_now)"
-sed -i.bak 's/^DNS=.*/DNS=9.9.9.9 1.1.1.1#one.one/' "$dropin" && rm -f "$dropin.bak"
+sed -i.bak 's/^DNS=.*/DNS=9.9.9.9 1.1.1.1#one.one 8.8.4.4:5353/' "$dropin" && rm -f "$dropin.bak"
 run
 rc=$?
-record "a drop-in edited by hand: an entry Docker does not take is skipped" '0 {"dns":["9.9.9.9"]} 3' "$rc $(docker_now)"
+record "a drop-in edited by hand: a server's name goes, an entry Docker does not take is skipped" '0 {"dns":["9.9.9.9","1.1.1.1"]} 3' "$rc $(docker_now)"
 run_dns "2620:fe::fe"
 rc=$?
 record "IPv6 servers only: Docker goes back to its own list" "0 none 4" "$rc $(docker_now)"
@@ -655,6 +655,53 @@ fresh_docker '{"log-level": "warn"}'
 FAIL_AT=docker-kill run_dns "9.9.9.9"
 rc=$?
 record "a run terminated during the restart: the old file and Docker are back" 'nonzero {"log-level":"warn"} 2' "$(nonzero "$rc") $(docker_now)"
+
+fresh_docker '{"log-level": "warn"}'
+run_dns "9.9.9.9"
+echo 9.9.9.9 >"$work/etc/docker-dns.pending"; rm -f "$work/etc/docker-dns"
+run
+rc=$?
+record "a run killed before the restart: the next one restarts Docker, once" '0 {"log-level":"warn","dns":["9.9.9.9"]} 2' "$rc $(docker_now)"
+run_dns ""
+rc=$?
+record "...and still knows the setting is ours" '0 {"log-level":"warn"} 3' "$rc $(docker_now)"
+run_dns "9.9.9.9"
+echo 9.9.9.9 >"$work/etc/docker-dns.pending"; rm -f "$work/state.failed-docker"
+run docker
+rc=$?
+record "...one that Docker does not start with: taken out" '0 {"log-level":"warn"}' "$rc $(docker_now | sed 's/ .*//')"
+fresh_docker
+run_dns "127.0.0.1"
+rc=$?
+record "a resolver in the VM itself: containers cannot reach it, Docker keeps its own list" "0 none 0" "$rc $(docker_now)"
+fresh_docker
+mkdir -p "$work/systemd/resolved.conf.d"
+printf '[Resolve]\nDNS=10.0.0.53 9.9.9.9' >"$work/systemd/resolved.conf.d/10-corp.conf"
+run
+record "a resolved drop-in of the user's alone: Docker is left alone" "none 0" "$(docker_now)"
+run_dns "9.9.9.9"
+rc=$?
+record "...with RUNNER_DNS: containers keep its servers too" '0 {"dns":["10.0.0.53","9.9.9.9"]} 1' "$rc $(docker_now)"
+fresh_docker
+mkdir -p "$work/etc/provision.d"
+printf '%s\n' "echo '{\"log-level\": \"warn\"}' >'$djson'" >"$work/etc/provision.d/50-mirror.sh"
+run_dns "9.9.9.9"
+rc=$?
+record "a hook that writes daemon.json: the servers are added after it" '0 {"log-level":"warn","dns":["9.9.9.9"]} 1' "$rc $(docker_now)"
+rm -f "$work/etc/provision.d/50-mirror.sh"
+fresh_docker
+printf '{"labels": ["caf\351"]}' >"$djson"
+run
+rc=$?
+record "a daemon.json that is not UTF-8, no RUNNER_DNS: nothing to say, nothing done" "0 0/0" "$rc $(docker_now | sed 's/.* //')/$(grep -c 'JSON object' "$work/out")"
+fresh_docker
+run_dns "9.9.9.9"
+echo '{"dns": ["10.0.0.1"]}' >"$djson"
+run_dns ""
+echo '{"dns": ["9.9.9.9"]}' >"$djson"
+run
+rc=$?
+record "ours replaced by the user's, later the same servers as ours were: still the user's" '0 {"dns":["9.9.9.9"]} 1' "$rc $(docker_now)"
 
 # The OS updates section comes after the cut, so the run above never reaches
 # it: check the script itself.
