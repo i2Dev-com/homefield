@@ -1130,6 +1130,24 @@ the second's line — and its demand — answerable on a later tick, even
 while the first stays up. A fleet-wide flag could not do that; that is
 why the record is a record and not a flag.
 
+**Keeping a dark VM registered** (#368) — GitHub removes a runner that has
+not connected for more than 14 days. When something else takes every job,
+such as another Mac under the same label, a dark VM can stay down that long,
+and with its runner gone it can never be woken again. So a VM the scaler
+stopped, whose runner was last known online 6 days ago or more, is started
+once with no demand: its runner connects, and the idle cooldown stops it again. It is a normal wake: the VM's
+flipped repositories come back to local while it is up, and it takes jobs. One
+VM at a time, at most one attempt an hour, and never a VM you stopped by hand. To
+keep a VM down that the scaler already stopped, run `bin/homefield stop
+--instance <name>` on it: the scaler then forgets it, for waiting jobs too,
+until it runs again.
+
+GitHub is asked first. If it no longer lists the runner, the VM is not
+started, and the tick's log, `status` and `diagnose` say so with the commands
+that register it again. A Mac that is asleep or off runs no ticks, so one left
+that way for two weeks can still lose its runners. Ephemeral runners are not
+covered: GitHub removes those after one day.
+
 ### The webhook receiver, opt-in (#309)
 
 The tick is the only decision point, and its interval bounds how long a
@@ -1483,7 +1501,19 @@ network `status` says `github: not checked (timed out ...)` and still prints
 everything it can answer from the VM. `upgrade`, and
 `install` on that VM, refuse before anything is stopped; without gh, the
 upgrade runs and fails at the end, when the service does not reach "Listening
-for Jobs", and says why. Register it again (#76):
+for Jobs", and says why. For a VM the demand scaler stopped, `status` asks about
+the runner the scaler recorded, so it can tell while the VM is down (#368);
+for one you stopped by hand it cannot, until the VM runs again.
+
+Register it again (#76) on a fresh VM, because the old one may have run jobs.
+This deletes the VM and everything in it, so save any hooks first:
+
+```bash
+bin/homefield reset --instance <name>
+bin/homefield install --instance <name> --url https://github.com/<org>
+```
+
+To keep the VM instead, and what past jobs left in it:
 
 ```bash
 bin/homefield uninstall --instance <name> --keep-vm
@@ -1501,7 +1531,8 @@ the VM's copy by hand, then run `install` as above:
 limactl shell <name> sudo sh -c 'cd /opt/actions-runner && ./svc.sh uninstall && sudo -u runner ./config.sh remove --local'
 ```
 
-The VM and its extra packages are kept. The label and group are not
+That way the VM and its extra packages are kept; after a `reset`, pass
+`--packages` and `--preset` again too. The label and group are not
 stored in the VM, so pass `install` the same `--label`, `--group` and `--name`
 as the first time if they were not the defaults.
 

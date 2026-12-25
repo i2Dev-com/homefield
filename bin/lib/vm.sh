@@ -723,12 +723,13 @@ is_registered() {
 }
 
 # removed_recovery <url> <name>: how to register a runner GitHub removed again,
-# under its old name. The label and group are not stored in the VM. A VM that
+# under its old name (empty when the VM is down and cannot be asked for it, and
+# the text says to pass it). The label and group are not stored in the VM. A VM that
 # has been registered may have run jobs, so the fresh registration goes on a
 # fresh VM: reset deletes it (and removes the VM's copy of the removed
 # runner), install registers a new one.
 removed_recovery() {
-  echo "bin/homefield reset --instance ${INSTANCE} (deletes the VM), then bin/homefield install --instance ${INSTANCE} --url $1${2:+ --name $2}, with the --label and --group of the first install if they were not the defaults"
+  echo "bin/homefield reset --instance ${INSTANCE} (deletes the VM), then bin/homefield install --instance ${INSTANCE} --url $1${2:+ --name $2}, with the $([ -n "$2" ] || printf -- '--name, ')--label and --group of the first install if they were not the defaults"
 }
 
 # job_running: 0 if a job is running, 1 if not, 2 if the guest could not be

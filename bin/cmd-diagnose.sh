@@ -398,9 +398,43 @@ dg_collect_vm() {
   if [ "$DG_VM_STATUS" != "Running" ]; then
     DG_SKIP_WHY="the VM is ${DG_VM_STATUS}, and diagnose never starts it"
     dg_problem vm "VM ${INSTANCE} is ${DG_VM_STATUS}, not Running: the runner takes no jobs" "bin/homefield start --instance ${INSTANCE}"
+    [ "$DG_VM_STATUS" != "Stopped" ] || dg_collect_dark
     return 0
   fi
   dg_collect_guest
+}
+
+# dg_collect_dark: whether GitHub still lists the runner of a VM the demand
+# scaler stopped, from the scaler's record, since a stopped VM cannot be asked
+# (#368). DG_URL stays empty, so the group is not looked up.
+dg_collect_dark() {
+  local on=0
+  scale_dark_lookup "$INSTANCE" || return 0
+  runner_on_github "$DARK_HIT_URL" "$DARK_HIT_ID" || on=$?
+  case "$on" in
+    0)
+      DG_GH="listed"
+      DG_GH_STATUS="$RUNNER_GH_STATUS"
+      DG_GH_BUSY="$RUNNER_GH_BUSY"
+      if [ -n "$DARK_HIT_DAYS" ] && [ "$DARK_HIT_DAYS" -gt "$SCALE_KEEPALIVE_DAYS" ]; then
+        dg_warn "the scaler stopped VM ${INSTANCE}, its runner was last known online ${DARK_HIT_DAYS} days ago, and GitHub removes one that has not connected for more than 14 days: start it"
+      fi
+      ;;
+    1)
+      DG_GH="not-listed"
+      dg_problem github "GitHub does not list the runner of ${INSTANCE}: it removes runners that have not connected for more than 14 days" "$(removed_recovery "$DARK_HIT_URL" "")"
+      ;;
+    3)
+      DG_GH="timed-out"
+      DG_GH_WHY="timed out after ${GH_TIMEOUT}s; the network may be down"
+      dg_warn "GitHub was not asked: ${DG_GH_WHY}"
+      ;;
+    *)
+      DG_GH="not-checked"
+      DG_GH_WHY="needs gh with admin access to ${DARK_HIT_URL}"
+      dg_warn "GitHub was not asked: ${DG_GH_WHY}"
+      ;;
+  esac
 }
 
 # dg_collect_group: the runner group the runner is in, from GitHub. Only an
@@ -547,6 +581,7 @@ dg_render_human() {
   esac
   if [ "$DG_GUEST" != "checked" ]; then
     echo "  - Guest checks: skipped (${why})"
+    [ "$DG_GH" = skipped ] || echo "  - On GitHub: $(dg_gh_text)"
   else
     case "$DG_ISO" in
       verified) echo "  - Isolation: verified (no host data mounts, /Users hidden)" ;;

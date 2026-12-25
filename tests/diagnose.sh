@@ -33,6 +33,15 @@ mkdir -p "$stubs" "$home"
 
 for t in awk cat dirname grep mktemp rm sh sleep tr sed; do ln -s "$(command -v "$t")" "$stubs/$t"; done
 
+# The clock is fixed: no suite reads the host's (#357).
+CLOCK_EPOCH=1700000000
+cat >"$stubs/date" <<EOF
+#!/bin/sh
+[ "\$*" = "+%s" ] || { echo "date stub: unsupported format: \$*" >&2; exit 1; }
+echo $CLOCK_EPOCH
+EOF
+chmod +x "$stubs/date"
+
 # A Lima with one other VM, and this one when LIMA_STATUS is set. Every call
 # is logged. `shell` is the guest: see the header.
 fake_stub "$stubs" limactl CALLS <<'EOF'
@@ -254,6 +263,21 @@ record "stopped VM: exits 1, says Stopped and that diagnose does not start it" "
 record "...with the command that starts it" "yes" "$(has "$out" '     Fix: bin/homefield start --instance homefield')"
 record "...the VM was not started or stopped, and the guest was not even asked" "0/0/0" "$(called '^limactl start')/$(called '^limactl stop')/$(called '^limactl shell')"
 record "...GitHub was not asked either" "0" "$(called '^gh api')"
+
+# A VM the demand scaler stopped (#368): GitHub is asked about the runner in
+# the scaler's record.
+rec="$home/.local/state/homefield/route-watcher"
+mkdir -p "$rec"
+echo 'homefield|https://github.com/acme|homefield-ci|42' >"$rec/scale-dark"
+echo "homefield|https://github.com/acme|homefield-ci||$(( CLOCK_EPOCH - 9 * 86400 ))||42" >"$rec/scale-primaries"
+diag LIMA_STATUS=Stopped "${healthy[@]}" GH_RUNNERS='42\toffline\tfalse\n' --
+record "scaled to zero, listed: one problem (it is stopped), a warning past the wake" "1/yes/yes/yes" \
+  "$rc/$(has "$out" 'Summary: 1 problem found')/$(has "$out" '  - On GitHub: listed (offline, idle)')/$(has "$out" 'its runner was last known online 9 days ago')"
+diag LIMA_STATUS=Stopped "${healthy[@]}" GH_RUNNERS='43\tonline\tfalse\n' --
+record "scaled to zero, removed by GitHub: a problem, with the recovery" "1/yes/yes/yes" \
+  "$rc/$(has "$out" 'Summary: 2 problems found')/$(has "$out" '  - On GitHub: NOT listed')/$(has "$out" 'Fix: bin/homefield reset --instance homefield (deletes the VM)')"
+record "...the guest was not asked, nothing was started" "0/0" "$(called '^limactl shell')/$(called '^limactl start')"
+rm -rf "${home:?}/.local"
 
 diag LIMA_LIST_FAIL=1 --
 record "Lima cannot answer: exits 1, unknown, not 'not created'" "1/yes/no" "$rc/$(has "$out" 'could not ask Lima about VM homefield')/$(has "$out" 'is not created')"
