@@ -168,12 +168,22 @@ It is off by default because it has a cost:
   servers directly. If jobs need internal names, list a server that knows them.
 - **Whoever runs the servers sees every name your jobs look up.**
 
-One case it does not cover: an Alpine container started with a plain
-`docker run` asks the Mac's resolver too and takes whichever answer comes
-first, so a filtered name still fails there. Pass the server to that container
-(`docker run --dns 1.1.1.1 ...`). Job and service containers are not affected,
-nor are images built on glibc, such as Debian's
-([#367](https://github.com/i2Dev-com/homefield/issues/367)).
+Containers and `docker build` use the same servers. HomeField sets them as `dns`
+in the VM's `/etc/docker/daemon.json`, because Docker would otherwise also list
+the Mac's resolver, whose "no such name" wins in Alpine images
+([#367](https://github.com/i2Dev-com/homefield/issues/367)):
+
+- Changing the servers restarts Docker, which stops containers you left running
+  in the VM unless they have a restart policy.
+- Your other settings in that file stay. If it already has a `dns` of your own,
+  that one is kept and containers use it. If Docker does not start with the
+  setting (a `--dns` flag on `dockerd`, say), the old file is put back and the
+  run says so.
+- Only IPv4 servers are set there, since containers have no IPv6 by default.
+  With IPv6 servers alone, Docker keeps its own list and Alpine containers can
+  still fail on a filtered name.
+
+A VM that already had `--dns` gets this on its next `upgrade`.
 
 A drop-in of your own in that directory is left alone, but systemd-resolved
 adds its `DNS=` servers to these.

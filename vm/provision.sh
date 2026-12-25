@@ -34,8 +34,9 @@
 #   RUNNER_DNS    DNS servers for the guest, as IP addresses separated by
 #                 spaces, asked instead of the Mac's resolver. Off by default.
 #                 Saved in the guest: a later run without it keeps them, and
-#                 setting it empty goes back to the Mac's resolver. See
-#                 docs/runbook.md, "DNS in the VM", for what it costs.
+#                 setting it empty goes back to the Mac's resolver. The IPv4
+#                 ones are Docker's too (daemon.json). See docs/runbook.md,
+#                 "DNS in the VM", for what it costs.
 #   RUNNER_JOB_CLEANUP
 #                 1 adds the runner's job-completed hook: after every job,
 #                 /usr/local/sbin/homefield-job-cleanup removes stopped
@@ -88,7 +89,8 @@
 # uninstall left half done, and with --start starts it. bin/homefield
 # uninstall copies this script in and runs that when deregistering fails.
 #
-# `bash provision.sh set-dns` applies RUNNER_DNS and nothing else.
+# `bash provision.sh set-dns` applies RUNNER_DNS to the guest and nothing else;
+# Docker gets the servers from the next full run.
 set -euo pipefail
 
 # The guest helpers this script installs live beside it (vm/guest/, staged by
@@ -389,9 +391,120 @@ Domains=~."
   fi
   on_failure="$dns_next_failure"
 }
-# `bash provision.sh set-dns` does only that. bin/homefield install runs it
-# first, with no token: servers that do not work are refused while the VM can
-# still be installed again.
+# ── Docker's DNS servers ────────────────────────────────────────────────────
+# On its own, Docker gives a container every server resolved knows, Lima's
+# gateway last. musl (Alpine) asks them all at once and takes the first answer,
+# so the gateway's "no such name" won (#367), in `docker build` too. Docker's own
+# `dns` setting replaces that list.
+docker_conf="/etc/docker/daemon.json"
+docker_dns_ours="$CONFIG_DIR/docker-dns"  # the servers this script put there
+docker_conf_had=""
+docker_dns_had=""
+docker_next_failure=""
+# docker_dns_revert: the files as they were, and Docker started on them.
+# reset-failed: systemd refuses a unit that was started a few times in a row.
+docker_dns_revert() {
+  echo "provision.sh: putting Docker's previous settings back" >&2
+  if [ -n "$docker_conf_had" ]; then cat "$docker_conf_had" >"$docker_conf"; else rm -f "$docker_conf"; fi
+  if [ -n "$docker_dns_had" ]; then echo "$docker_dns_had" >"$docker_dns_ours"; else rm -f "$docker_dns_ours"; fi
+  systemctl reset-failed docker || true
+  systemctl restart docker || {
+    echo "provision.sh: could not restart Docker; see journalctl -u docker" >&2
+    return 1
+  }
+}
+# docker_dns_undo: the on_failure step for a run cut off during the change.
+docker_dns_undo() {
+  docker_dns_revert || true
+  [ -z "$docker_next_failure" ] || "$docker_next_failure"
+}
+# sync_docker_dns: the saved servers into daemon.json, on every full run, so a
+# VM set up before this, or by set-dns, gets them. Every other key is kept, and
+# so is a `dns` this script did not write. IPv4 only: containers on the default
+# bridge have no IPv6, and a list of nothing else would leave them without DNS.
+# Docker is restarted only for a change; it does not reload `dns`.
+sync_docker_dns() {
+  local servers="" verdict next docker_dns_new
+  [ ! -f "$dns_dropin" ] || servers="$(sed -n 's/^DNS=//p' "$dns_dropin")"
+  docker_dns_had=""
+  [ ! -f "$docker_dns_ours" ] || docker_dns_had="$(cat "$docker_dns_ours")"
+  new_tmp
+  next="$tmp"
+  verdict="$(python3 - "$docker_conf" "$next" "$docker_dns_had" "$servers" <<'PY'
+import ipaddress, json, os, sys
+conf, out, ours, servers = sys.argv[1:]
+def ipv4(s):
+    try:
+        return ipaddress.ip_address(s).version == 4
+    except ValueError:  # 1.1.1.1#name, which resolved takes and Docker does not
+        return False
+want = [s for s in servers.split() if ipv4(s)]
+text = open(conf, encoding="utf-8").read() if os.path.exists(conf) else ""
+try:
+    d = json.loads(text) if text.strip() else {}
+except ValueError:
+    d = None
+if not isinstance(d, dict):
+    print("unreadable" if want or ours else "same")
+    sys.exit()
+now = d.get("dns")
+if now is not None and now != ours.split():
+    print("theirs" if want and now != want else "same")
+elif (now or []) == want:
+    print("same")
+else:
+    d.pop("dns", None)
+    if want:
+        d["dns"] = want
+    with open(out, "w", encoding="utf-8") as f:
+        if d:
+            f.write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+    print(" ".join(["change"] + want))
+PY
+)"
+  case "$verdict" in
+    same) return 0 ;;
+    theirs)
+      echo "provision.sh: ${docker_conf} has a dns setting of its own; containers keep using it, not ${servers}" >&2
+      return 0
+      ;;
+    unreadable)
+      echo "provision.sh: ${docker_conf} is not a JSON object; left alone, so containers do not follow the DNS servers of this VM" >&2
+      return 0
+      ;;
+  esac
+  docker_conf_had=""
+  if [ -f "$docker_conf" ]; then
+    new_tmp
+    docker_conf_had="$tmp"
+    cat "$docker_conf" >"$docker_conf_had"
+  fi
+  docker_next_failure="$on_failure"
+  on_failure=docker_dns_undo
+  if [ -s "$next" ]; then
+    install -d -m 755 "${docker_conf%/*}"
+    cat "$next" >"$docker_conf"
+  else
+    rm -f "$docker_conf"
+  fi
+  docker_dns_new="${verdict#change}"
+  docker_dns_new="${docker_dns_new# }"
+  if [ -n "$docker_dns_new" ]; then echo "$docker_dns_new" >"$docker_dns_ours"; else rm -f "$docker_dns_ours"; fi
+  echo "provision.sh: restarting Docker with the DNS servers for containers: ${docker_dns_new:-the ones of this VM}"
+  if ! systemctl restart docker; then
+    # Such as a --dns flag of the user's on dockerd, which it does not take
+    # together with the setting. Docker worked before, so go on with that.
+    on_failure="$docker_next_failure"
+    docker_dns_revert
+    echo "provision.sh: Docker did not start with the dns setting (journalctl -u docker says why); containers do not follow the DNS servers of this VM" >&2
+    return 0
+  fi
+  on_failure="$docker_next_failure"
+}
+
+# `bash provision.sh set-dns` does only the guest's part. bin/homefield install
+# runs it first, with no token: servers that do not work are refused while the
+# VM can still be installed again.
 if [ "${1:-}" = set-dns ]; then
   apply_dns
   exit
@@ -767,6 +880,7 @@ if [ -n "${RUNNER_EXTRA_PACKAGES+set}" ]; then
   printf '%s\n' ${extra_packages[@]+"${extra_packages[@]}"} >"$CONFIG_DIR/extra-packages"
 fi
 systemctl enable --now docker
+sync_docker_dns
 
 # ── Runner user ─────────────────────────────────────────────────────────────
 # Not the Lima login user; the runner is its own user, with its own
