@@ -2333,7 +2333,10 @@ threading.Thread(target=rw._scale_loop, daemon=True).start()
 time.sleep(1.5)
 paused = not os.path.exists("$gate_marker")
 rw.scale_gate.set()
-time.sleep(1.0)
+# As long as a busy machine needs to start the tick, and no longer (#373).
+deadline = time.time() + 30
+while not os.path.exists("$gate_marker") and time.time() < deadline:
+    time.sleep(0.1)
 resumed = os.path.exists("$gate_marker")
 print("%s/%s" % ("yes" if paused else "no", "yes" if resumed else "no"))
 EOF
