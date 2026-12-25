@@ -35,6 +35,7 @@ check_text "tests/formula.sh's new release version is ${release}" tests/formula.
 # refusal it reproduces stays reproducible after every release: the next one.
 next_release="${release%.*}.$(( ${release##*.} + 1 ))"
 check_text "tests/adopt.sh's mode-release threshold is the next release" tests/adopt.sh "HOMEFIELD_MODE_RELEASE=${next_release}"
+check_text "tests/runner-group.sh's later release is the next release" tests/runner-group.sh "homefield: ${next_release} is out"
 
 check_text "README.md pins the routing guard at ${release}" README.md "${action}"
 check_text "README.md's quick start names ${release}" README.md "/homefield/${release}/install.sh"

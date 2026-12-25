@@ -9,25 +9,26 @@ fail, such as a new guard in the routing expression, bumps the minor version
 (0.1 to 0.2). Compatible changes bump the patch. Merged changes wait on
 `main`, under *Unreleased*, until a release is cut.
 
-## Unreleased
+## v0.6.2 (2026-12-25)
 
-Fixes the demand scaler's spare creation and tick bookkeeping (#332), the
-route watcher's wake, which gave up on a runner that was slow to come
-online and left the flipped repositories hosted until the next start
-(#342), six reporting defects `status`, `setup` and `diagnose` carried
-(#333), twelve audit bugs across the tool, `adopt`, `prefetch`,
-`provision.sh` and the Python helpers (#334), the auto-update rollback
-loop a missing route watcher caused (#361), and closed CI's lint gaps,
-relocated the tap release helper and completed the help text (#335), and
-gave the tool one implementation each of its locks, LaunchAgents and wake
-wait (#336). `diagnose` now notices a network that filters DNS, and `--dns`
-gives a VM its own servers (#345). Every
-change is compatible:
-the scaler creates spares it previously
-refused for good primaries (hooks the recorded presets explain), skips
-runner names it previously died on, and stops making API calls it cannot
-act on — no guard, default or refusal changes for workflows that pass
-today.
+Bumps the patch from v0.6.1, and it is compatible: no new guard, default or
+refusal for workflows that pass today. This release does not change the
+guard's expression or rules, so consumers can keep their
+`routing-guard@v0.6.1` pin. `homefield update` (or a fresh `install.sh`)
+moves users to it. It upgrades only the VMs that are running: afterwards, run
+`homefield upgrade --instance <name>` for each VM that was stopped (#379).
+
+The headline fixes are for runners that went missing or lost work: a VM the
+demand scaler stopped no longer sits dark until GitHub removes its runner
+(#368), a Mac no longer goes to sleep when idle in the middle of a job (#371),
+and an update no longer rolls back forever because the sleep/wake agent is
+missing (#361). New: `--dns` gives a VM its own DNS servers, and `diagnose`
+notices a network that filters DNS (#345, #367).
+
+Three behaviours change on a Mac that uses the sleep/wake agent or
+scale-to-zero. The Mac stays awake while a job runs, on battery too; a VM the
+scaler stopped starts about once every 6 days with no job waiting; and `stop`
+on such a VM now keeps it down. The entries below say how each works.
 
 - Added: `install` and `upgrade` take `--dns "<ip> <ip>"`, DNS servers the VM
   asks instead of the Mac's resolver (#345). A VM inherited whatever the
