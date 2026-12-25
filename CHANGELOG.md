@@ -43,6 +43,14 @@ today.
   the Mac resolver's "no such name". Other settings in that file, and a `dns`
   of your own, are kept.
 
+- Fixed: a Mac no longer goes to sleep when idle while a VM runs a job, which
+  lost the job (#371). The sleep/wake agent (`--auto-route`) keeps it awake, on
+  battery too, until the job ends. Closing the lid still puts it to sleep.
+  `HOMEFIELD_WATCH_KEEP_AWAKE=0` turns this off, and `diagnose` has a hint for
+  a Mac that sleeps when idle with nothing to keep it awake. An installed agent
+  starts doing this once `homefield update` or `upgrade --auto-route` restarts
+  it.
+
 - Fixed: `reset` and `uninstall` delete a VM that starts at login for good
   (#370). `limactl autostart disable` leaves the launchd job loaded, so launchd
   restarted the VM as it was killed: the delete failed half-way, or reported

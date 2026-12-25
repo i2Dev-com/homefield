@@ -903,6 +903,26 @@ killing the whole run — cannot erase it either. Only a pre-pass that
 cannot even prove the statuses — the VM list, or Lima not answering
 about a VM — leaves the previous record.
 
+### Staying awake during a job
+
+A Mac that goes to sleep loses the job its runner has (#371). The agent
+therefore keeps the Mac awake while any HomeField VM on it runs a job, on
+battery too. It checks every 30 seconds and holds a macOS power assertion, as
+`caffeinate -i` does, until the job ends; `pmset -g assertions` lists it as
+"HomeField: a CI job is running". If the VMs stop answering, it lets go after
+about five minutes.
+
+- It stops only idle sleep. Closing the lid, choosing Sleep or running out of
+  battery still puts the Mac to sleep, and the job is lost.
+- To turn it off: `HOMEFIELD_WATCH_KEEP_AWAKE=0 bin/homefield upgrade
+  --instance <name> --auto-route`. Set it to nothing the same way to turn it
+  back on.
+- Without the agent nothing keeps the Mac awake: use `--auto-route`, or turn
+  idle sleep off in System Settings. `diagnose` says so on a Mac that sleeps
+  when idle.
+
+### Failures, limits and the log
+
 The watcher is fail-safe in the same direction as the rest of the fallback:
 when a flip cannot be proven, a VM cannot be asked, or a restore cannot
 run, the records stay as they are and the run is reported as failed. Each
@@ -1222,6 +1242,7 @@ for one VM.
 | Symptom | Cause | What happens | Recovery |
 |---|---|---|---|
 | PR job "Waiting for a runner to pick up this job" | VM stopped, Mac asleep or offline, runner service down | The PR's check waits in the queue, and after 24 h GitHub fails it. By default merges and deploys are unaffected, because pushes run hosted; with `push` (or `workflow_dispatch`, `schedule`) in `events`, those jobs wait too. | Start the VM (`bin/homefield start --instance homefield`), or `bin/homefield route hosted --repo <owner>/<repo>`. |
+| A job fails or is cancelled part-way, and the Mac slept meanwhile (`pmset -g log`) | The Mac's lid was closed, or it went to sleep when idle with no agent to keep it awake | GitHub loses the runner and ends the job | Re-run it with the Mac awake; see [Staying awake during a job](#staying-awake-during-a-job) |
 | `install` or `provision.sh` stops: "already registered" or "A runner exists with the same name" | Another runner in the scope has the name: another machine's, or this Mac's from before a VM was deleted without `uninstall` | Nothing is registered; the other runner is untouched | Another machine's: pick another name (`--name`, `RUNNER_NAME`). A stale one of this Mac's: `install --replace`, which removes it after token retrieval but before provisioning, or remove it on the runners page and run again. A provisioning failure after removal leaves the old registration gone; retry the install. Not `config.sh --replace`: it keeps the old registration's runner group ([actions/runner#4091](https://github.com/actions/runner/issues/4091)) |
 | `install` stopped partway: a VM that never registered, or a runner group left behind | Provisioning, registration or the network failed after the VM or the group was created | Whatever was created stays | `bin/homefield reset` ([Rolling back a failed install](#rolling-back-a-failed-install)), then install again |
 | Waiting forever although the runner is online and idle | The repository is not in the runner group | Same as above | `bin/homefield adopt --repo <owner>/<repo>` adds it (or add it in the organization settings), or switch the repository to hosted |

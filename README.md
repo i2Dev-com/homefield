@@ -217,7 +217,8 @@ bypasses](docs/security.md).
   is the recovery path
   ([runbook: Switching](docs/runbook.md#switching-per-repository)), and the
   automatic fallback with `--auto-route` covers VM stop/start and the Mac's
-  sleep and wake (or login)
+  sleep and wake (or login). Its agent also keeps the Mac from going to sleep
+  when idle while a job runs; closing the lid still loses the job
   ([runbook: The automatic hosted fallback](docs/runbook.md#the-automatic-hosted-fallback-stopstart)).
 - **One busy VM queues the rest.** When every VM on the Mac is running a job
   and queued jobs keep waiting, the demand scaler boots a spare VM with the

@@ -1551,7 +1551,7 @@ baked() { # <plist> <key>
 tuning() { # <plist>: every setting, in one order
   local key all=""
   for key in SCALE_INTERVAL SCALE_WAIT SCALE_IDLE SCALE_MAX SCALE_TICK_BUDGET SCALE_ZERO \
-    WATCH_WAKE_WAIT WATCH_WAKE_ROUNDS WATCH_WAKE_BACKOFF WATCH_SLEEP_BUDGET WATCH_WAKE_BUDGET; do
+    WATCH_WAKE_WAIT WATCH_WAKE_ROUNDS WATCH_WAKE_BACKOFF WATCH_SLEEP_BUDGET WATCH_WAKE_BUDGET WATCH_KEEP_AWAKE; do
     all="$all/$(baked "$1" "HOMEFIELD_$key")"
   done
   printf '%s' "${all#/}"
@@ -1560,24 +1560,24 @@ wh_plist="$work/home/Library/LaunchAgents/com.homefield.webhook.plist"
 rm -f "$plist_env"
 iharness_env=(HOMEFIELD_SCALE_INTERVAL=90 HOMEFIELD_SCALE_WAIT=600 HOMEFIELD_SCALE_IDLE=1800 HOMEFIELD_SCALE_MAX=2 \
   HOMEFIELD_SCALE_TICK_BUDGET=3600 HOMEFIELD_SCALE_ZERO=1 HOMEFIELD_WATCH_WAKE_WAIT=9 HOMEFIELD_WATCH_WAKE_ROUNDS=4 \
-  HOMEFIELD_WATCH_WAKE_BACKOFF=11 HOMEFIELD_WATCH_SLEEP_BUDGET=7 HOMEFIELD_WATCH_WAKE_BUDGET=300 LIMA_HOME=/elsewhere)
+  HOMEFIELD_WATCH_WAKE_BACKOFF=11 HOMEFIELD_WATCH_SLEEP_BUDGET=7 HOMEFIELD_WATCH_WAKE_BUDGET=300 HOMEFIELD_WATCH_KEEP_AWAKE=0 LIMA_HOME=/elsewhere)
 iharness cmd_install --url https://github.com/acme --org --auto-route
 record "a first install from a shell with settings: nothing is reported as kept" "no" "$(has "$out" 'from the installed agent')"
 printf '    <key>HOMEFIELD_WEBHOOK_PORT</key>\n    <string>18787</string>\n' >"$wh_plist"
 iharness_env=(STUB_REG=0)
 iharness cmd_upgrade --auto-route
-record "a plain upgrade --auto-route keeps every baked setting" "0 90/600/1800/2/3600/1/9/4/11/7/300" "$rc $(tuning "$plist_env")"
-record "...in the webhook receiver's agent too (it reads no watcher budgets)" "90/600/1800/2/3600/1/9/4/11//" "$(tuning "$wh_plist")"
+record "a plain upgrade --auto-route keeps every baked setting" "0 90/600/1800/2/3600/1/9/4/11/7/300/0" "$rc $(tuning "$plist_env")"
+record "...in the webhook receiver's agent too (it reads no watcher budgets)" "90/600/1800/2/3600/1/9/4/11///" "$(tuning "$wh_plist")"
 record "...and says so, with the way back to the default" "yes" \
   "$(has "$out" 'kept HOMEFIELD_SCALE_MAX=2 from the installed agent (run again with HOMEFIELD_SCALE_MAX= to go back to the default)')"
 record "...but not LIMA_HOME: the agent watches the VMs this command works on" "" "$(baked "$plist_env" LIMA_HOME)"
 iharness_env=()
 iharness cmd_install --url https://github.com/acme --org --auto-route
-record "a plain install --auto-route keeps them the same way" "0 90/600/1800/2/3600/1/9/4/11/7/300" "$rc $(tuning "$plist_env")"
+record "a plain install --auto-route keeps them the same way" "0 90/600/1800/2/3600/1/9/4/11/7/300/0" "$rc $(tuning "$plist_env")"
 iharness_env=(STUB_REG=0 HOMEFIELD_SCALE_MAX=6 HOMEFIELD_SCALE_ZERO=)
 iharness cmd_upgrade --auto-route
-record "a shell value replaces a baked one, an empty one drops it, the rest stay" "0 90/600/1800/6/3600//9/4/11/7/300" "$rc $(tuning "$plist_env")"
-record "...in both agents" "90/600/1800/6/3600//9/4/11//" "$(tuning "$wh_plist")"
+record "a shell value replaces a baked one, an empty one drops it, the rest stay" "0 90/600/1800/6/3600//9/4/11/7/300/0" "$rc $(tuning "$plist_env")"
+record "...in both agents" "90/600/1800/6/3600//9/4/11///" "$(tuning "$wh_plist")"
 # `defaults write` leaves a binary plist: it is converted, not taken for one
 # without settings, and left alone when it cannot be.
 cat >"$stubs/plutil" <<'EOF'
@@ -1597,7 +1597,7 @@ plistlib.dump(d, open(sys.argv[1], "wb"), fmt=plistlib.FMT_BINARY)'
 python3 -c "$to_binary" "$plist_env"
 iharness_env=(STUB_REG=0)
 iharness cmd_upgrade --auto-route
-record "a binary plist keeps its settings too" "0 90/600/1800/6/3600//9/4/11/7/300" "$rc $(tuning "$plist_env")"
+record "a binary plist keeps its settings too" "0 90/600/1800/6/3600//9/4/11/7/300/0" "$rc $(tuning "$plist_env")"
 python3 -c "$to_binary" "$plist_env"
 cp "$plist_env" "$work/plist-before"
 iharness_env=(STUB_REG=0 PLUTIL_FAIL=1)
@@ -2108,6 +2108,26 @@ hf -- fleet stop --interval 5
 record "fleet stop refuses the scaler's options" "1/yes" \
   "$rc/$(has "$err" "only supported with 'fleet watch'")"
 
+echo
+echo "staying awake during a job (#371)"
+rm -rf "${state:?}/route-watcher"
+# busy <VAR=value ...>: the agent's question, on a Mac with two VMs.
+busy() { hf LIMA_HOME="$work/home/.lima" JOBS_DIR="$work/jobs" "$@" -- route-watch busy; }
+two=$'homefield Running\nsecond Running\n'
+rm -f "$work/jobs/homefield" "$work/jobs/second"
+busy LIMA_ROWS="$two"
+record "route-watch busy, no job: no" "0/no" "$rc/$out"
+: >"$work/jobs/second"
+busy LIMA_ROWS="$two"
+record "...a job in the second VM: yes" "0/yes" "$rc/$out"
+busy LIMA_ROWS=$'homefield Running\nsecond Stopped\n'
+record "...a stopped VM is not asked (asking would start it)" "0/no/0" "$rc/$out/$(grep -c '^limactl shell.* second ' "$calls" || true)"
+busy LIMA_ROWS="$two" PGREP_FAIL=1
+record "...a VM that cannot be asked: unknown" "0/unknown" "$rc/$out"
+record "...no run is recorded and no marker written: the scaler does not stand down" "no" \
+  "$([ -e "$state/route-watcher" ] && echo yes || echo no)"
+rm -f "$work/jobs/second"
+
 # The watcher's tick launcher declares its globals: before scale_generation
 # was declared, every agent-driven tick died on UnboundLocalError before
 # fleet watch ran, and the loop repeated the failure every interval. The
@@ -2133,6 +2153,64 @@ PYEOF
 )"
   record "the watcher's tick launcher declares its globals and runs the tick" \
     "tick-ok" "$wl_out"
+
+  # The hold on the Mac's sleep: IOKit's two calls are recorded, not made, so
+  # the suite never keeps the machine it runs on awake.
+  busy_stub="$work/busy-stub.sh"
+  cat >"$busy_stub" <<EOF
+#!/usr/bin/env bash
+[ "\$(cat "$work/busy")" != hang ] || sleep 60
+cat "$work/busy"
+EOF
+  chmod +x "$busy_stub"
+  aw_out="$(python3 - "$ROOT/bin/route-watcher.py" "$busy_stub" "$work/busy" 2>"$work/aw-err" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rw", sys.argv[1])
+rw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rw)
+rw.HOMEFIELD = sys.argv[2]
+rw.AWAKE_CHECK_BUDGET = 5
+calls = []
+class FakeIOKit:
+    def IOPMAssertionCreateWithName(self, kind, level, name, ref):
+        ref._obj.value = 7
+        calls.append("hold")
+        return 0
+    def IOPMAssertionRelease(self, assertion):
+        calls.append(f"release{assertion}")
+        return 0
+rw.IOKit = FakeIOKit()
+def step(hold, answer):
+    with open(sys.argv[3], "w") as f:
+        f.write(answer + "\n")
+    hold.update(rw.job_state())
+hold = rw.AwakeHold()
+for answer in ("no", "yes", "yes", "unknown", "garbage", "yes", "no", "no"):
+    step(hold, answer)
+print(" ".join(calls))
+calls.clear()
+rw.AWAKE_CHECK_BUDGET = 0.5
+step(hold, "hang")
+print("hang", hold.unknown, rw.awake_proc)
+hold.update("yes")
+for _ in range(rw.AWAKE_UNKNOWN_MAX - 1):
+    hold.update("unknown")
+print(" ".join(calls))
+hold.update("unknown")
+hold.update("unknown")
+print(" ".join(calls))
+PYEOF
+)"
+  record "one hold from the first yes to the first no, through unanswered checks" "hold release7" "$(sed -n 1p <<<"$aw_out")"
+  record "a check that hangs is killed and counts as unanswered" "hang 1 None" "$(sed -n 2p <<<"$aw_out")"
+  record "a VM that stops answering: held for a while, then let go once" "hold/hold release7" \
+    "$(sed -n 3p <<<"$aw_out")/$(sed -n 4p <<<"$aw_out")"
+  record "HOMEFIELD_WATCH_KEEP_AWAKE: on by default, off with 0" "True False" \
+    "$(for v in "" 0; do HOMEFIELD_WATCH_KEEP_AWAKE="$v" python3 -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("rw", sys.argv[1])
+rw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rw)
+print(rw.KEEP_AWAKE)' "$ROOT/bin/route-watcher.py"; done | paste -sd ' ' -)"
 
   # SIGTERM kills the detached children: the wake recovery and the scaler
   # tick run in sessions of their own, so the agent's death does not reach
@@ -2162,10 +2240,10 @@ EOF
   rw_pid=$!
   r=no
   for _ in $(seq 1 50); do
-    [ "$(wc -l <"$work/rw-stub.pids" | tr -d ' ')" -ge 2 ] && { r=yes; break; }
+    [ "$(wc -l <"$work/rw-stub.pids" | tr -d ' ')" -ge 3 ] && { r=yes; break; }
     sleep 0.1
   done
-  record "the agent's SIGTERM test: the wake child and the tick child are both running" "yes" "$r"
+  record "the agent's SIGTERM test: the wake, tick and running-job check children are all running" "yes" "$r"
   kill -TERM "$rw_pid"
   wait "$rw_pid"
   rw_rc=$?

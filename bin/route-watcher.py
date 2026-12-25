@@ -51,6 +51,13 @@ HOMEFIELD_SCALE_TICK_BUDGET (default 30 min; creating a VM takes minutes,
 and a hung tick must not stop the ones after it). A sleep notification
 kills a running tick, the same way it kills a wake recovery.
 
+A third thread keeps the Mac awake while a VM runs a job (#371): idle sleep
+would lose the job. It asks `homefield route-watch busy` every
+AWAKE_INTERVAL seconds and holds a power assertion, as `caffeinate -i` does,
+from the first yes to the first no. The assertion ends with this process. It
+does not stop a sleep someone asks for: a closed lid, the menu, a low battery.
+HOMEFIELD_WATCH_KEEP_AWAKE=0 turns it off.
+
 Everything the helper itself does wrong goes to stderr, which launchd appends
 to the watcher log (StandardErrorPath in the plist).
 """
@@ -90,6 +97,15 @@ WAKE_BUDGET = _positive_float("HOMEFIELD_WATCH_WAKE_BUDGET", 600)
 # VM takes minutes; a tick that hangs must not stop the ones after it).
 SCALE_INTERVAL = _positive_float("HOMEFIELD_SCALE_INTERVAL", 60)
 SCALE_TICK_BUDGET = _positive_float("HOMEFIELD_SCALE_TICK_BUDGET", 1800)
+
+# Keeping the Mac awake during a job. The interval is under a minute, the
+# shortest idle time macOS sleeps after. A check that hangs is killed after its
+# budget and counts as unanswered; after AWAKE_UNKNOWN_MAX unanswered checks in
+# a row the Mac may sleep again, so a broken VM cannot drain the battery.
+KEEP_AWAKE = os.environ.get("HOMEFIELD_WATCH_KEEP_AWAKE", "") != "0"
+AWAKE_INTERVAL = 30
+AWAKE_CHECK_BUDGET = 20
+AWAKE_UNKNOWN_MAX = 10
 
 # The helper lives next to homefield in the installed tree.
 HOMEFIELD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "homefield")
@@ -226,6 +242,25 @@ CF.CFRunLoopRunInMode.restype = ctypes.c_int32
 # The default run-loop mode is a CFStringRef constant: the pointer value
 # stored at the symbol, read with in_dll.
 kCFRunLoopDefaultMode = ctypes.c_void_p.in_dll(CF, "kCFRunLoopDefaultMode")
+
+CF.CFStringCreateWithCString.restype = ctypes.c_void_p
+CF.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+IOKit.IOPMAssertionCreateWithName.restype = ctypes.c_int
+IOKit.IOPMAssertionCreateWithName.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_uint32,
+    ctypes.c_void_p,
+    ctypes.POINTER(ctypes.c_uint32),
+]
+IOKit.IOPMAssertionRelease.restype = ctypes.c_int
+IOKit.IOPMAssertionRelease.argtypes = [ctypes.c_uint32]
+CF.CFRelease.restype = None
+CF.CFRelease.argtypes = [ctypes.c_void_p]
+kCFStringEncodingUTF8 = 0x08000100
+kIOPMAssertionLevelOn = 255
+# What the assertion is called in `pmset -g assertions`.
+ASSERTION_NAME = b"HomeField: a CI job is running"
+
 
 def log(message):
     print(message, file=sys.stderr, flush=True)
@@ -486,6 +521,87 @@ def _scale_loop():
             log(f"fleet watch tick failed: {exc!r}")
 
 
+awake_proc = None
+
+
+def job_state():
+    """`route-watch busy`'s answer: yes, no or unknown (also when it hangs)."""
+    global awake_proc
+    proc = subprocess.Popen(
+        [HOMEFIELD, "route-watch", "busy"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
+    )
+    awake_proc = proc
+    try:
+        answer = proc.communicate(timeout=AWAKE_CHECK_BUDGET)[0].strip()
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+        proc.stdout.close()
+        return "unknown"
+    finally:
+        awake_proc = None
+    return answer if answer in ("yes", "no") else "unknown"
+
+
+class AwakeHold:
+    """The power assertion that keeps an idle Mac awake while a job runs."""
+
+    def __init__(self):
+        self.assertion = None
+        self.unknown = 0
+
+    def update(self, state):
+        if state == "unknown":
+            self.unknown += 1
+            if self.unknown == AWAKE_UNKNOWN_MAX and self.assertion is not None:
+                self.release()
+                log("route-watcher: cannot tell whether the job still runs; the Mac may sleep again")
+            return
+        self.unknown = 0
+        if state == "yes" and self.assertion is None:
+            self.hold()
+        elif state == "no" and self.assertion is not None:
+            self.release()
+            log("route-watcher: no job is running any more; the Mac may sleep again")
+
+    def hold(self):
+        kind = CF.CFStringCreateWithCString(
+            None, b"PreventUserIdleSystemSleep", kCFStringEncodingUTF8
+        )
+        name = CF.CFStringCreateWithCString(None, ASSERTION_NAME, kCFStringEncodingUTF8)
+        assertion = ctypes.c_uint32()
+        result = IOKit.IOPMAssertionCreateWithName(
+            kind, kIOPMAssertionLevelOn, name, ctypes.byref(assertion)
+        )
+        CF.CFRelease(kind)
+        CF.CFRelease(name)
+        if result != 0:
+            log(f"route-watcher: could not keep the Mac awake for a running job (IOKit {result:#x})")
+            return
+        self.assertion = assertion.value
+        log("route-watcher: a job is running; keeping the Mac awake until it ends")
+
+    def release(self):
+        IOKit.IOPMAssertionRelease(self.assertion)
+        self.assertion = None
+
+
+def _awake_loop():
+    hold = AwakeHold()
+    while True:
+        # Parked across the sleep side's flip, like the scaler's loop.
+        scale_gate.wait()
+        try:
+            hold.update(job_state())
+        except Exception as exc:  # noqa: BLE001 - the loop must survive
+            log(f"the running-job check failed: {exc!r}")
+        time.sleep(AWAKE_INTERVAL)
+
+
 def acknowledge(root_port, message_argument):
     # The notification id arrives as the pointer-sized value of
     # messageArgument, not as a pointer to it.
@@ -535,7 +651,8 @@ def stop_webhook_tick():
 
 def on_power_event(_refcon, _service, message_type, message_argument):
     if message_type == kIOMessageCanSystemSleep:
-        # Idle sleep is fine: the flip happens on WillSleep, which the system
+        # Idle sleep is fine here (a running job holds it off with an
+        # assertion, see AwakeHold): the flip happens on WillSleep, which the system
         # announces separately. Not answering would delay every idle sleep.
         acknowledge(root_port, message_argument)
     elif message_type == kIOMessageSystemWillSleep:
@@ -589,7 +706,7 @@ shutting_down = False
 def _terminate(_signum, _frame):
     global shutting_down
     shutting_down = True
-    for proc in (wake_proc, scale_proc):
+    for proc in (wake_proc, scale_proc, awake_proc):
         if proc is not None and proc.poll() is None:
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
@@ -651,6 +768,8 @@ def main():
     # its own (a tick can take minutes and must never keep the run loop from
     # the next power event).
     threading.Thread(target=_scale_loop, daemon=True).start()
+    if KEEP_AWAKE:
+        threading.Thread(target=_awake_loop, daemon=True).start()
     # SIGTERM (the agent is unloaded) and SIGINT kill the detached children
     # before the process goes; registered here, on the main thread, where
     # signal.signal is allowed.

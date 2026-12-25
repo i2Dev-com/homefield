@@ -697,6 +697,29 @@ diag "${healthy[@]}" --
 record "auto_route=0: no watcher line, exit 0" "0/no" \
   "$rc/$(has "$out" 'Route watcher')"
 
+# Nothing keeps the Mac awake during a job (#371). PMSET is its idle sleep in
+# minutes; without it the stub is as good as absent.
+cat >"$stubs/pmset" <<'EOF'
+#!/bin/sh
+[ -n "${PMSET:-}" ] || exit 1
+printf 'Battery Power:\n displaysleep         2\n sleep                %s\nAC Power:\n sleep                0\n' "$PMSET"
+EOF
+chmod +x "$stubs/pmset"
+watcher_plist="$home/Library/LaunchAgents/com.homefield.route-watcher.plist"
+sleeps='this Mac sleeps when idle, and a job running then is lost'
+diag "${healthy[@]}" PMSET=1 --
+record "a Mac that sleeps when idle, the agent installed: no hint" "0/no" "$rc/$(has "$out" "$sleeps")"
+printf '<key>HOMEFIELD_WATCH_KEEP_AWAKE</key>\n<string>0</string>\n' >"$watcher_plist"
+diag "${healthy[@]}" PMSET=1 --
+record "...the agent told not to keep it awake: a hint, exit 0" "0/yes/yes" \
+  "$rc/$(has "$out" "$sleeps")/$(has "$out" 'HOMEFIELD_WATCH_KEEP_AWAKE=0 turned that off')"
+rm -f "$watcher_plist"
+diag "${healthy[@]}" PMSET=1 --
+record "...no agent: a hint that names the fix, exit 0" "0/yes" "$rc/$(has "$out" "$sleeps: bin/homefield upgrade --auto-route")"
+diag "${healthy[@]}" PMSET=0 --
+record "a Mac that never sleeps when idle: no hint" "0/no" "$rc/$(has "$out" "$sleeps")"
+: >"$watcher_plist"
+
 # The pending restores (#342): entries still in autoflip are routed
 # repositories on hosted runners. The VM is Running here, so a pending
 # entry is a failed wake or start's restore — a problem with the fix, and
