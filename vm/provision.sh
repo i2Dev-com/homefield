@@ -916,6 +916,10 @@ apt-get install -y -q \
 if [ -n "${RUNNER_EXTRA_PACKAGES+set}" ]; then
   printf '%s\n' ${extra_packages[@]+"${extra_packages[@]}"} >"$CONFIG_DIR/extra-packages"
 fi
+# A run cut off during a change of Docker's DNS servers may have left it with a
+# file it does not start with: settle that first, or no run would get past the
+# next line.
+[ ! -f "$docker_dns_pending" ] || sync_docker_dns
 systemctl enable --now docker
 
 # ── Runner user ─────────────────────────────────────────────────────────────

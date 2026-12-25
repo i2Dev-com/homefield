@@ -81,12 +81,17 @@ case "$1" in
   is-active) [ -e "$STATE.active" ] ;;
   stop) rm -f "$STATE.active" ;;
   disable) rm -f "$STATE.enabled"; [ "${FAIL_AT:-}" != disable ] ;;
-  enable) [ "$2" = --now ] && exit 0; [ -f "$UNIT_DIR/$2" ] || exit 1; : >"$STATE.enabled" ;;
+  # FAIL_AT=docker-dns: Docker does not start with a dns setting in its file.
+  enable) if [ "$2" = --now ]; then
+      [ "${FAIL_AT:-}" != docker-dns ] || ! grep -qs "\"dns\"" "$UNIT_DIR/../docker/daemon.json" || exit 1
+      exit 0
+    fi; [ -f "$UNIT_DIR/$2" ] || exit 1; : >"$STATE.enabled" ;;
   start|restart)
     # Docker is not the runner. FAIL_AT=docker fails its first restart only,
     # docker-dead all of them; docker-kill terminates the run at the first.
     if [ "$2" = docker ]; then
-      case "${FAIL_AT:-}" in docker-dead) exit 1 ;; docker|docker-kill) ;; *) exit 0 ;; esac
+      case "${FAIL_AT:-}" in docker-dead) exit 1 ;; docker|docker-kill) ;;
+        docker-dns) ! grep -qs "\"dns\"" "$UNIT_DIR/../docker/daemon.json"; exit ;; *) exit 0 ;; esac
       [ ! -e "$STATE.failed-docker" ] || exit 0
       [ "$FAIL_AT" != docker-kill ] || { : >"$STATE.failed-docker"; kill -TERM "$(cat "$STATE.pid")"; exit 0; }
       : >"$STATE.failed-docker"
@@ -665,11 +670,12 @@ record "a run killed before the restart: the next one restarts Docker, once" '0 
 run_dns ""
 rc=$?
 record "...and still knows the setting is ours" '0 {"log-level":"warn"} 3' "$rc $(docker_now)"
-run_dns "9.9.9.9"
-echo 9.9.9.9 >"$work/etc/docker-dns.pending"; rm -f "$work/state.failed-docker"
-run docker
+echo '{"log-level": "warn", "dns": ["9.9.9.9"]}' >"$djson"
+echo 9.9.9.9 >"$work/etc/docker-dns.pending"
+run docker-dns
 rc=$?
-record "...one that Docker does not start with: taken out" '0 {"log-level":"warn"}' "$rc $(docker_now | sed 's/ .*//')"
+record "...and when Docker does not start with it: taken out, before Docker is needed" '0 {"log-level":"warn"}/gone' \
+  "$rc $(docker_now | sed 's/ .*//')/$([ -e "$work/etc/docker-dns.pending" ] && echo there || echo gone)"
 fresh_docker
 run_dns "127.0.0.1"
 rc=$?
@@ -693,7 +699,7 @@ fresh_docker
 printf '{"labels": ["caf\351"]}' >"$djson"
 run
 rc=$?
-record "a daemon.json that is not UTF-8, no RUNNER_DNS: nothing to say, nothing done" "0 0/0" "$rc $(docker_now | sed 's/.* //')/$(grep -c 'JSON object' "$work/out")"
+record "a daemon.json that is not UTF-8, no RUNNER_DNS: nothing to say, nothing done" "0 0/0" "$rc $(docker_now | awk '{ print $NF }')/$(grep -c 'JSON object' "$work/out")"
 fresh_docker
 run_dns "9.9.9.9"
 echo '{"dns": ["10.0.0.1"]}' >"$djson"
