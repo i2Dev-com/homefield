@@ -980,6 +980,12 @@ printf 'cpus: 4\nmemory: 8GiB\n' >"$HOME/.lima/homefield-1/lima.yaml"
 START_RC=1; spare_tick; START_RC=0
 record "grow: a spare whose start exits 1 with the VM up is started, its idle clock reset" "0/1/yes/0" \
   "$rc/$(called '^scale:start --instance homefield-2$')/$(has "$out" 'started secondary homefield-2')/$(( $(date +%s) - busy_now ))"
+START_RC=1 ON_RC=1
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+runner_on_github() { RUNNER_GH_STATUS="online"; return "${ON_RC:-0}"; }
+spare_tick; START_RC=0 ON_RC=0
+record "grow: a spare whose runner GitHub removed is up but fails the tick, and is not called started" "nonzero/yes/no/0" \
+  "$(nonzero "$rc")/$(has "$out" 'its runner did not come online')/$(has "$out" 'started secondary')/$(( $(date +%s) - busy_now ))"
 START_FAILS="homefield-2"; spare_tick; START_FAILS=""
 record "grow: a spare whose start left it down is reported, its clock untouched" "nonzero/yes/5000" \
   "$(nonzero "$rc")/$(has "$out" 'it stays stopped')/$(( $(date +%s) - busy_now ))"
@@ -1088,6 +1094,46 @@ HOMEFIELD_SCALE_ZERO=1; tick
 record "...a secondary's too" "1/0/$(date +%s)" \
   "$(called '^scale:stop')/$(called '^scale:start')/$(cut -d'|' -f6 "$RECORDS/scale")"
 
+# A runner GitHub does not list online at the stop has not reconnected: the
+# older stamp stands, and a later tick, not this one, starts the VM again.
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+runner_on_github() { RUNNER_GH_STATUS="offline"; return 0; }
+fresh; VM1_STATUS="Running" HOMEFIELD_SCALE_ZERO=1; old="$(days_ago 7)"
+printf 'homefield-1|https://github.com/org/repo|homefield-ci||%s|1|1\n' "$old" >"$RECORDS/scale-primaries"; tick
+record "keepalive: a runner still offline at the stop keeps the older clock" "1/0/$old" \
+  "$(called '^scale:stop')/$(called '^scale:start')/$(cut -d'|' -f5 "$RECORDS/scale-primaries")"
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
+: >"$calls"; ZERO_STOPPED="homefield-1"; tick
+record "...so the next tick starts it" "1" "$(called '^scale:start --instance homefield-1$')"
+
+# A VM whose runner was deregistered on purpose (uninstall --keep-vm) loses
+# its recorded identity: it is not stopped into a wake that cannot work.
+fresh; VM1_STATUS="Running" HOMEFIELD_SCALE_ZERO=1 RS_READ_FAIL=1
+printf 'homefield-1|https://github.com/org/repo|homefield-ci||%s|1|1\n' "$(days_ago 1)" >"$RECORDS/scale-primaries"
+cp "$RECORDS/scale-primaries" "$TMP/prim"
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+out="$(registered() { return 1; }; fleet_watch_tick 2>&1)" || :
+record "an unregistered VM: identity dropped, no dark line" "homefield-1|||/no" \
+  "$(cut -d'|' -f1-4 "$RECORDS/scale-primaries")/$(is_dark homefield-1)"
+cp "$TMP/prim" "$RECORDS/scale-primaries"
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+out="$(registered() { return 2; }; job_running() { return 0; }; fleet_watch_tick 2>&1)" || :
+record "...a VM that cannot be asked keeps it" "homefield-1|https://github.com/org/repo|homefield-ci|" \
+  "$(cut -d'|' -f1-4 "$RECORDS/scale-primaries")"
+RS_READ_FAIL=""
+
+# The owner stops a VM that is already dark: its line goes, the others stay.
+fresh; dark homefield-1 1; dark homefield-3 3
+scale_dark_forget homefield-1
+record "dark forget: only that VM's line goes" "no/yes" "$(is_dark homefield-1)/$(is_dark homefield-3)"
+HOMEFIELD_SCALE_INSTALL=1 scale_dark_forget homefield-3
+record "...not for the scaler's own stop" "yes" "$(is_dark homefield-3)"
+rc=0
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+(scale_tick_lock_acquire() { return 1; }; HOMEFIELD_SCALE_PRUNE_WAIT=1 scale_dark_forget homefield-3) || rc=$?
+record "...a lock that stays held is reported" "1/yes" "$rc/$(is_dark homefield-3)"
+
 # What status and diagnose read.
 fresh; dark homefield-1 1; prim homefield-1 "$(days_ago 9)" 1
 INSTANCE="homefield-1"
@@ -1095,6 +1141,7 @@ record "dark lookup: the recorded url, id and days" "0/https://github.com/org/re
   "$(r=0; scale_dark_lookup homefield-1 || r=$?; echo "$r/$DARK_HIT_URL/$DARK_HIT_ID/$DARK_HIT_DAYS")"
 record "...none for a VM the scaler did not stop" "1" "$(r=0; scale_dark_lookup homefield-3 || r=$?; echo "$r")"
 fresh; unset VM3_STATUS
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
 runner_on_github() { RUNNER_GH_STATUS="online"; return 0; }
 
 # 33. hosted_activity_since counts a run only when the consumer's routing

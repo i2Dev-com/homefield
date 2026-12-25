@@ -49,7 +49,8 @@ today.
   scaler now starts such a VM after 6 days, for one idle cooldown, so its
   runner reconnects. If the runner is already gone, the scaler's log, `status`
   and `diagnose` say so, with the commands to register it again; `status` then
-  exits 1 for that stopped VM, where it used to exit 0. Not covered: a Mac
+  exits 1 for that stopped VM, where it used to exit 0. `stop` on a VM the
+  scaler already stopped now keeps it down. Not covered: a Mac
   asleep or off the whole time, and ephemeral runners (one day).
 
 - Fixed: a VM the demand scaler starts is no longer reported as "could not

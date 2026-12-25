@@ -417,7 +417,7 @@ dg_collect_dark() {
       DG_GH_STATUS="$RUNNER_GH_STATUS"
       DG_GH_BUSY="$RUNNER_GH_BUSY"
       if [ -n "$DARK_HIT_DAYS" ] && [ "$DARK_HIT_DAYS" -gt "$SCALE_KEEPALIVE_DAYS" ]; then
-        dg_warn "the scaler stopped VM ${INSTANCE} ${DARK_HIT_DAYS} days ago, and GitHub removes a runner that has not connected for more than 14 days: start it"
+        dg_warn "the scaler stopped VM ${INSTANCE}, its runner was last known online ${DARK_HIT_DAYS} days ago, and GitHub removes one that has not connected for more than 14 days: start it"
       fi
       ;;
     1)

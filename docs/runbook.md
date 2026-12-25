@@ -1134,10 +1134,13 @@ why the record is a record and not a flag.
 not connected for more than 14 days. When something else takes every job,
 such as another Mac under the same label, a dark VM can stay down that long,
 and with its runner gone it can never be woken again. So a VM the scaler
-stopped more than 6 days ago is started once with no demand: its runner
-connects, and the idle cooldown stops it again. It is a normal wake: the VM's
+stopped, whose runner was last known online 6 days ago or more, is started
+once with no demand: its runner connects, and the idle cooldown stops it again. It is a normal wake: the VM's
 flipped repositories come back to local while it is up, and it takes jobs. One
-VM at a time, at most one attempt an hour, and never a VM you stopped by hand.
+VM at a time, at most one attempt an hour, and never a VM you stopped by hand. To
+keep a VM down that the scaler already stopped, run `bin/homefield stop
+--instance <name>` on it: the scaler then forgets it, for waiting jobs too,
+until it runs again.
 
 GitHub is asked first. If it no longer lists the runner, the VM is not
 started, and the tick's log, `status` and `diagnose` say so with the commands

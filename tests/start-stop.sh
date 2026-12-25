@@ -21,7 +21,16 @@ stubs="$work/stubs"
 calls="$work/calls"
 mkdir -p "$stubs"
 
-for t in awk cat dirname grep mktemp rm sleep; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+for t in awk cat dirname grep mkdir mktemp mv ps rm rmdir sleep; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+
+# The clock is fixed: no suite reads the host's (#357).
+CLOCK_EPOCH=1700000000
+cat >"$stubs/date" <<EOF
+#!/bin/sh
+[ "\$*" = "+%s" ] || { echo "date stub: unsupported format: \$*" >&2; exit 1; }
+echo $CLOCK_EPOCH
+EOF
+chmod +x "$stubs/date"
 
 # limactl: a Lima whose only instance is homefield when LIMA_STATUS is set
 # (empty = no VM). Every call logged. `start`/`stop` fail on their own switches.
@@ -192,6 +201,16 @@ record "the VM cannot be asked whether a job is running: fails closed, nothing s
 hf LIMA_STATUS=Stopped -- stop
 record "already stopped: not an error, nothing called" "0/0/yes" \
   "$rc/$(called '^limactl stop')/$(has "$out" 'VM homefield: already Stopped, nothing to stop')"
+
+# One the demand scaler had stopped: the owner's stop takes it off the
+# scaler's list, so no job and no keepalive starts it (#368).
+rec="$work/home/.local/state/homefield/route-watcher"
+mkdir -p "$rec"
+printf 'homefield|https://github.com/acme|homefield-ci|42\nother|https://github.com/acme|homefield-ci|43\n' >"$rec/scale-dark"
+hf LIMA_STATUS=Stopped -- stop
+record "already stopped by the scaler: forgotten by it, another VM's line kept" "0/other|https://github.com/acme|homefield-ci|43/" \
+  "$rc/$(cat "$rec/scale-dark")/$err"
+rm -rf "${rec:?}"
 
 hf LIMA_STATUS= -- stop
 record "no VM: refused naming it, nothing stopped" "1/yes/0" \

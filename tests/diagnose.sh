@@ -31,7 +31,16 @@ home="$work/home"
 mkdir -p "$stubs" "$home"
 : >"$allcalls"
 
-for t in awk cat date dirname grep mktemp rm sh sleep tr sed; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+for t in awk cat dirname grep mktemp rm sh sleep tr sed; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+
+# The clock is fixed: no suite reads the host's (#357).
+CLOCK_EPOCH=1700000000
+cat >"$stubs/date" <<EOF
+#!/bin/sh
+[ "\$*" = "+%s" ] || { echo "date stub: unsupported format: \$*" >&2; exit 1; }
+echo $CLOCK_EPOCH
+EOF
+chmod +x "$stubs/date"
 
 # A Lima with one other VM, and this one when LIMA_STATUS is set. Every call
 # is logged. `shell` is the guest: see the header.
@@ -260,10 +269,10 @@ record "...GitHub was not asked either" "0" "$(called '^gh api')"
 rec="$home/.local/state/homefield/route-watcher"
 mkdir -p "$rec"
 echo 'homefield|https://github.com/acme|homefield-ci|42' >"$rec/scale-dark"
-echo "homefield|https://github.com/acme|homefield-ci||$(( $(date +%s) - 9 * 86400 - 60 ))||42" >"$rec/scale-primaries"
+echo "homefield|https://github.com/acme|homefield-ci||$(( CLOCK_EPOCH - 9 * 86400 ))||42" >"$rec/scale-primaries"
 diag LIMA_STATUS=Stopped "${healthy[@]}" GH_RUNNERS='42\toffline\tfalse\n' --
 record "scaled to zero, listed: one problem (it is stopped), a warning past the wake" "1/yes/yes/yes" \
-  "$rc/$(has "$out" 'Summary: 1 problem found')/$(has "$out" '  - On GitHub: listed (offline, idle)')/$(has "$out" 'the scaler stopped VM homefield 9 days ago')"
+  "$rc/$(has "$out" 'Summary: 1 problem found')/$(has "$out" '  - On GitHub: listed (offline, idle)')/$(has "$out" 'its runner was last known online 9 days ago')"
 diag LIMA_STATUS=Stopped "${healthy[@]}" GH_RUNNERS='43\tonline\tfalse\n' --
 record "scaled to zero, removed by GitHub: a problem, with the recovery" "1/yes/yes/yes" \
   "$rc/$(has "$out" 'Summary: 2 problems found')/$(has "$out" '  - On GitHub: NOT listed')/$(has "$out" 'Fix: bin/homefield reset --instance homefield (deletes the VM)')"

@@ -408,6 +408,14 @@ scale_primaries_refresh() {
         rid="$_rid"
       done <<<"$rows"
     fi
+  else
+    # The VM answers that no runner is registered in it (uninstall
+    # --keep-vm): the recorded identity is of a runner that is gone on
+    # purpose. Kept, it would arm a wake that cannot work, and read as a
+    # runner GitHub removed (#368). Not asked (2) keeps the line, as above.
+    local reg=0
+    registered || reg=$?
+    if [ "$reg" = 1 ]; then url="" label="" rid=""; fi
   fi
   case "$job" in
     yes)
@@ -548,11 +556,12 @@ scale_dark_drop() {
   return 1
 }
 
-# scale_dark_since <name>: the epoch a dark VM was stopped at, from the
-# records in memory: its last-busy stamp, which the stop passes set to the
-# stop's own time. (A line a version before #368 wrote holds the last job's
-# time, a cooldown earlier: it errs on the early side.) 1 when neither record
-# has the VM.
+# scale_dark_since <name>: the epoch a dark VM's runner was last known to be
+# connected, from the records in memory: its last-busy stamp, which the stop
+# passes move to the stop's own time when GitHub lists the runner online then.
+# Without that proof the older stamp stands and errs on the early side: a VM
+# stopped right after a long sleep of the Mac may not have reconnected yet. 1
+# when neither record has the VM.
 scale_dark_since() {
   local i
   for ((i = 0; i < ${#PRIM_NAME[@]}; i++)); do
@@ -568,9 +577,37 @@ scale_dark_since() {
   return 1
 }
 
+# scale_runner_online <url> <id>: 0 when GitHub lists the runner online now.
+scale_runner_online() {
+  runner_on_github "$1" "$2" && [ "$RUNNER_GH_STATUS" = online ]
+}
+
+# scale_dark_forget <name>: the owner stopped a VM that is already down, so it
+# stays down: its dark line goes, and neither demand nor scale_keepalive starts
+# it. Under the tick's lock, waited for as scale_records_prune does; 1 when the
+# line could not be dropped. The scaler's own stop is not the owner's (and
+# holds that lock).
+scale_dark_forget() {
+  local tries=0 rc=0
+  [ "${HOMEFIELD_SCALE_INSTALL:-}" != 1 ] || return 0
+  scale_dark_read
+  scale_dark_drop "$1" || return 0
+  until scale_tick_lock_acquire; do
+    tries=$((tries + 1))
+    [ "$tries" -lt "${HOMEFIELD_SCALE_PRUNE_WAIT:-30}" ] || return 1
+    /bin/sleep 0.5 2>/dev/null || /bin/sleep 1
+  done
+  # Read again: a tick may have rewritten the record before it let go.
+  scale_dark_read
+  if scale_dark_drop "$1"; then scale_dark_write || rc=1; fi
+  scale_tick_lock_release
+  return "$rc"
+}
+
 # scale_dark_lookup <name>: a stopped VM's dark line, for status and diagnose,
 # which cannot ask the guest for its runner: DARK_HIT_URL, DARK_HIT_ID, and
-# DARK_HIT_DAYS (whole days since the stop, empty when unknown). 1 when the
+# DARK_HIT_DAYS (whole days since its runner was last known online, empty when
+# unknown). 1 when the
 # scaler did not stop this VM. An ephemeral runner is left out too: it gets a
 # new registration for each job, so a recorded id says little about it.
 DARK_HIT_URL="" DARK_HIT_ID="" DARK_HIT_DAYS=""
@@ -955,15 +992,30 @@ scale_grow() {
     [ "${SCALE_GROUP[i]}" = "$PRIMARY_GROUP" ] || continue
     idx="$(fleet_index "${SCALE_NAME[i]}")"
     [ "$idx" != -1 ] && [ "${FLEET_STATUS[idx]}" = Stopped ] || continue
-    # A nonzero start with the VM up is a runner that was not online yet
-    # (#372): the spare is started all the same, and without the fresh idle
-    # clock below the next tick would stop it before it takes a job. Its
+    # A nonzero start with the VM up is often a runner that was not online yet
+    # (#372): the spare gets a fresh idle clock all the same, or the next tick
+    # would stop it before it takes a job, and the wait tells a slow runner
+    # from one that will not come (removed by GitHub, its service down). Its
     # flipped repositories come back through the tick's restore retry.
-    if scale_exec start --instance "${SCALE_NAME[i]}" ||
-      [ "$(vm_status_of "${SCALE_NAME[i]}")" = Running ]; then
+    local up=1 online=1 saved="$INSTANCE"
+    if ! scale_exec start --instance "${SCALE_NAME[i]}"; then
+      online=0
+      [ "$(vm_status_of "${SCALE_NAME[i]}")" = Running ] || up=0
+    fi
+    if [ "$up" = 1 ]; then
+      SCALE_STARTED=1
       SCALE_BUSY[i]="$now"
       scale_record_write ||
         echo "homefield: fleet watch: started ${SCALE_NAME[i]} but could not record it; it will be recorded again on the next demand ($(scale_file))" >&2
+      if [ "$online" = 0 ]; then
+        INSTANCE="${SCALE_NAME[i]}"
+        wake_runner_ready && online=1
+        INSTANCE="$saved"
+      fi
+      if [ "$online" = 0 ]; then
+        echo "homefield: fleet watch: secondary ${SCALE_NAME[i]} is up but its runner did not come online (log above); it takes no jobs" >&2
+        return 1
+      fi
       log "fleet watch: started secondary ${SCALE_NAME[i]} for the queued ${label} jobs (waiting ${wait}s)"
       SCALE_ACTION="started ${SCALE_NAME[i]}"
       return 0
@@ -1459,7 +1511,7 @@ scale_keepalive() {
         continue
         ;;
     esac
-    log "fleet watch: ${name} has been down for ${SCALE_KEEPALIVE_DAYS} days or more; starting it so GitHub keeps its runner registered"
+    log "fleet watch: ${name}'s runner has not been seen online for ${SCALE_KEEPALIVE_DAYS} days or more; starting the VM so GitHub keeps it registered"
     krc=0
     scale_dark_start "$name" "$now" || krc=$?
     if [ "$krc" = 2 ]; then
@@ -1781,7 +1833,7 @@ fleet_watch_tick() {
     '' | *[!0-9]*) idle_max=900 ;;
   esac
   local -a keep_name=() keep_label=() keep_host=() keep_url=() keep_group=() keep_busy=()
-  local stopped_ok=0 st_now=""
+  local stopped_ok=0 st_now="" connected=0 stopped_now=0
   for ((i = 0; i < ${#SCALE_NAME[@]}; i++)); do
     idx="$(fleet_index "${SCALE_NAME[i]}")"
     if [ "$idx" = -1 ]; then
@@ -1846,6 +1898,10 @@ fleet_watch_tick() {
               fi
               if [ "$write_ok" = 1 ]; then
                 stopped_ok=0
+                connected=0
+                if [ "$zero_on" = 1 ] && scale_runner_online "$dark_url" "$dark_id"; then
+                  connected=1
+                fi
                 if scale_exec stop --instance "${SCALE_NAME[i]}"; then
                   stopped_ok=1
                 else
@@ -1858,8 +1914,9 @@ fleet_watch_tick() {
                 if [ "$stopped_ok" = 1 ]; then
                   log "fleet watch: stopped secondary ${SCALE_NAME[i]} (idle ${idle}s); it stays recorded as the spare"
                   SCALE_ACTION="stopped ${SCALE_NAME[i]}"
-                  # Dark from now: the clock scale_dark_since reads.
-                  SCALE_BUSY[i]="$now"
+                  stopped_now=1
+                  # The clock scale_dark_since reads.
+                  [ "$connected" = 0 ] || SCALE_BUSY[i]="$now"
                   # The tick's own picture follows the stop: the state pass
                   # counted this VM as running, and the wake side's guard
                   # reads that count.
@@ -1972,6 +2029,8 @@ fleet_watch_tick() {
         continue
       fi
       stopped_ok=0
+      connected=0
+      scale_runner_online "${PRIM_URL[pidx]}" "${PRIM_ID[pidx]}" && connected=1
       if scale_exec stop --instance "${FLEET_NAME[i]}"; then
         stopped_ok=1
       else
@@ -1988,10 +2047,13 @@ fleet_watch_tick() {
       if [ "$stopped_ok" = 1 ]; then
         log "fleet watch: stopped ${FLEET_NAME[i]} (idle ${idle}s) — scaled to zero"
         SCALE_ACTION="stopped ${FLEET_NAME[i]} (scaled to zero)"
-        # Dark from now: the clock scale_dark_since reads.
-        PRIM_BUSY[pidx]="$now"
-        scale_primaries_write ||
-          { echo "homefield: fleet watch: could not update $(scale_primaries_file)" >&2; rc=1; }
+        stopped_now=1
+        # The clock scale_dark_since reads.
+        if [ "$connected" = 1 ]; then
+          PRIM_BUSY[pidx]="$now"
+          scale_primaries_write ||
+            { echo "homefield: fleet watch: could not update $(scale_primaries_file)" >&2; rc=1; }
+        fi
         # The tick's own picture follows the stop: the state pass counted
         # this VM as running, and the wake side's guard reads that count.
         FLEET_STATUS[i]="Stopped"
@@ -2104,8 +2166,9 @@ fleet_watch_tick() {
   fi
 
   # A dark VM no demand has wanted for days (#368), under the wake side's
-  # guards: every VM's status known, and one VM per tick.
-  if [ "$saw_unknown" = 0 ] && [ "$grow_started" = 0 ] && [ "$SCALE_STARTED" = 0 ]; then
+  # guards: every VM's status known, one VM per tick, and not one this tick
+  # has just stopped.
+  if [ "$saw_unknown" = 0 ] && [ "$stopped_now" = 0 ] && [ "$grow_started" = 0 ] && [ "$SCALE_STARTED" = 0 ]; then
     scale_keepalive "$now" || rc=1
   fi
 

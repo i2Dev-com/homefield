@@ -231,7 +231,7 @@ st_render_dark() {
     1) ago=" 1 day ago" ;;
     *) ago=" ${ST_DARK_DAYS} days ago" ;;
   esac
-  echo "scaler: stopped it when idle${ago}"
+  echo "scaler: stopped it when idle${ago:+; its runner was last known online${ago}}"
   case "$ST_GH" in
     listed) echo "github: listed (${ST_GH_STATUS})" ;;
     not_listed)
@@ -621,6 +621,11 @@ stop_single() {
     # get the record's lock is loud, not silent (see the stop below).
     if ! route_watcher_sleep_running_drop "$INSTANCE"; then
       echo "homefield: could not update the watcher's sleep record for ${INSTANCE}; the Mac's next wake may start it again — run the stop again" >&2
+    fi
+    # The same for the demand scaler's own list, if it was the one that
+    # stopped the VM.
+    if ! scale_dark_forget "$INSTANCE"; then
+      echo "homefield: could not update the demand scaler's record for ${INSTANCE}; it may start the VM again — run the stop again" >&2
     fi
     return 0
   fi

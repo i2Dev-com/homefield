@@ -28,7 +28,16 @@ home="$work/home"
 mkdir -p "$stubs" "$home"
 : >"$calls"
 
-for t in awk cat date dirname grep mktemp rm sh sleep tr; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+for t in awk cat dirname grep mktemp rm sh sleep tr; do ln -s "$(command -v "$t")" "$stubs/$t"; done
+
+# The clock is fixed: no suite reads the host's (#357).
+CLOCK_EPOCH=1700000000
+cat >"$stubs/date" <<EOF
+#!/bin/sh
+[ "\$*" = "+%s" ] || { echo "date stub: unsupported format: \$*" >&2; exit 1; }
+echo $CLOCK_EPOCH
+EOF
+chmod +x "$stubs/date"
 
 # A Lima listing the instance when LIMA_STATUS is set, and a second VM when
 # LIMA_SECOND is set. `shell` is the guest: see the header.
@@ -199,12 +208,12 @@ record "unregistered: registered false, healthy, exit 0" "False/True/0" \
 rec="$home/.local/state/homefield/route-watcher"
 mkdir -p "$rec"
 echo 'homefield|https://github.com/acme|homefield-ci|42' >"$rec/scale-dark"
-days_down() { echo "homefield|https://github.com/acme|homefield-ci||$(( $(date +%s) - $1 * 86400 - 60 ))||42" >"$rec/scale-primaries"; }
+days_down() { echo "homefield|https://github.com/acme|homefield-ci||$(( CLOCK_EPOCH - $1 * 86400 ))||42" >"$rec/scale-primaries"; }
 days_down 3
 stat "${healthy[@]}" LIMA_STATUS=Stopped GH_RUNNERS='42\toffline\tfalse\n' -- --instance homefield
 record "scaled to zero: the report says who stopped it, and that GitHub lists it" "0/yes" \
   "$rc/$( [ "$out" = 'VM homefield: Stopped
-scaler: stopped it when idle 3 days ago
+scaler: stopped it when idle; its runner was last known online 3 days ago
 github: listed (offline)' ] && echo yes || echo no )"
 record "...the guest was not asked, which would start it" "0" "$(called '^limactl shell')"
 days_down 9
