@@ -1658,6 +1658,10 @@ gh variable set CI_RUNNER --repo <owner>/<repo> --body hosted
 # REMOVE: org remove-token (orgs/<org>/actions/runners/remove-token, admin:org)
 printf '%s\n' "$REMOVE" | limactl shell homefield sudo sh -c 'cd /opt/actions-runner && ./svc.sh uninstall && read -r t && ACTIONS_RUNNER_INPUT_TOKEN="$t" sudo --preserve-env=ACTIONS_RUNNER_INPUT_TOKEN -u runner ./config.sh remove'
 unset REMOVE
+limactl autostart disable homefield
+# Unload the job too: the disable leaves it loaded, and launchd restarts a VM
+# that is killed. An error here means it was not loaded.
+launchctl bootout "gui/$(id -u)/io.lima-vm.autostart.homefield"
 limactl delete --force homefield
 ```
 
@@ -1720,7 +1724,7 @@ it asks again after you confirm, because the runner stays online while you
 read the plan, and stops (nothing changed) if a job started in the meantime.
 A VM Lima cannot describe, or a guest that cannot be asked whether the runner
 is registered, stops it too (nothing changed); for a VM that will not start,
-the message names `limactl delete --force <name>`, after removing its runner
+the commands that delete it by hand are printed, for after removing its runner
 on the runners page if it registered. It ends with a report, one line per
 thing: kept, removed, or failed. It exits 1 when a step failed.
 
@@ -1735,8 +1739,9 @@ In this order, what it **removes**:
    `reset` fails; run it again once the cause is fixed.
 2. **The VM** (autostart off, stop, delete), with everything in it: extra
    packages, hooks, Docker images. Not with `--keep-vm`. If the delete fails,
-   the report names `limactl delete --force <name>`; the steps that do not
-   depend on it still run.
+   the commands that finish it are printed; the steps that do not depend on
+   it still run. A VM left half-deleted has no `lima.yaml`, and `limactl
+   delete` refuses it: remove its folder, as printed, and run `reset` again.
 3. **The runner group, only if this install created it.** Deleting a group
    moves its runners to Default, so every one of these must hold, and a group
    that cannot be checked is kept, with the page to delete it by hand: the

@@ -52,7 +52,10 @@ case "$1" in
           esac ;;
 esac'
 stub chown 'exit 0'
-stub launchctl 'echo "launchctl $*" >>"$LOG"'
+# Lima's autostart job is loaded while the file LIMA_JOB exists; it never unloads.
+stub launchctl '[ "$1" != print ] || { [ -e "${LIMA_JOB:-}" ]; exit; }
+echo "launchctl $*" >>"$LOG"'
+stub sleep 'exit 0'
 # gh api --hostname <host> -X DELETE <scope>/actions/runners/<id>: the
 # host-side deregistration. FAIL_GH_DELETE makes it fail (GitHub refusing,
 # or no network), the way a real gh failure reaches the command.
@@ -313,6 +316,11 @@ fresh
 run env UNINSTALL_ARGS=
 record "uninstall succeeds" "0" "$rc"
 record "...deregistered, then the VM was deleted once" "removed/1" "$(state | cut -d/ -f1)/$(logged 'limactl delete --force')"
+
+fresh
+run env UNINSTALL_ARGS= LIMA_JOB="$work/log"
+record "a VM launchd will not let go of (#370): uninstall fails, says what to run, deletes nothing" "1/yes/0" \
+  "$rc/$(has "$out" 'launchctl bootout gui/0/io.lima-vm.autostart.homefield')/$(logged 'limactl delete')"
 
 echo "the reset base VM goes with the VM (#297):"
 reset_base_at() {  # $1: the LIMA_HOME; a marked base, as install --reset-vm leaves it

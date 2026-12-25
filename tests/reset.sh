@@ -38,9 +38,12 @@ exec "$@"'
 stub limactl 'echo "limactl $*" >>"$LOG"
 case "$1" in
   copy) [ "${FAIL_COPY:-}" != 1 ] ;;
+  start) [ "${FAIL_START:-}" != 1 ] ;;
   delete) case "$3" in
             *-base) [ "${FAIL_BASE_DELETE:-}" != 1 ] ;;
-            *) [ "${FAIL_DELETE:-}" != 1 ] ;;
+            *) # A VM launchd still runs comes back while its folder is removed.
+               if [ -e "${LIMA_JOB:-}" ]; then rm -f "$JOB_DIR/lima.yaml"; exit 1; fi
+               [ "${FAIL_DELETE:-}" != 1 ] ;;
           esac ;;
 esac'
 stub chown 'exit 0'
@@ -64,10 +67,16 @@ stub brew 'echo "$BREW_PREFIX"'
 # launchctl, for the LaunchAgents the reset paths remove: unload calls are
 # recorded in LOG, the plist files themselves are real files under the
 # harness's HOME. Nothing reaches the machine's own agents.
+# launchctl: Lima's autostart job is loaded while the file LIMA_JOB exists. bootout
+# unloads it (KEEP_JOB=1: it does not); JOB_DIR is the folder the job runs in.
 stub launchctl 'case "$1" in
+  print) [ -e "${LIMA_JOB:-}" ] || exit 113
+    printf "\tstate = running\n\tworking directory = %s\n" "$JOB_DIR" ;;
+  bootout) echo "launchctl $*" >>"$LOG"; [ "${KEEP_JOB:-}" = 1 ] || rm -f "${LIMA_JOB:-}" ;;
   unload) echo "launchctl $*" >>"$LOG" ;;
 esac
 exit 0'
+stub sleep 'exit 0'
 # gh: GH_GROUPS_FILE is the runner groups (name, visibility, public, id; tab
 # separated), GH_GROUP_RUNNERS the ids of the runners in any group; each can
 # fail (GH_LIST_FAIL, GH_RUNNERS_FAIL), and so can the DELETE (GH_DELETE_FAIL).
@@ -630,6 +639,39 @@ record "reset fails, saying how to delete it by hand" "1/yes" "$rc/$(has "$out" 
 record "...the independent group step still ran, and the retained VM keeps the token guard's record" "1/state" "$(lines "$DEL")/$(has_state)"
 record "...the tool is kept, because a step failed" "yes/yes" "$([ -e "$share/.homefield-ref" ] && echo yes || echo no)/$(has "$out" 'tool: kept, a step above failed')"
 rm -rf "$share" "$bin"
+
+echo "a VM launchd runs at login (#370):"
+vm_dir="$work/home/.lima/resettest"
+job='gui/0/io.lima-vm.autostart.resettest'
+# autostarted: the VM's folder, and its job loaded.
+autostarted() { fresh; mkdir -p "$vm_dir"; : >"$vm_dir/lima.yaml"; : >"$work/job"; }
+autostarted
+run GH_ON=0 LIMA_JOB="$work/job" JOB_DIR="$vm_dir" --
+record "its job is unloaded, then the VM is stopped and deleted" \
+  "0/launchctl bootout $job,limactl stop --force resettest,limactl delete --force resettest," \
+  "$rc/$(grep -E '^(launchctl bootout|limactl (stop|delete))' "$work/log" | tr '\n' ',')"
+autostarted
+run GH_ON=0 LIMA_JOB="$work/job" JOB_DIR="$vm_dir" KEEP_JOB=1 --
+record "a job that stays loaded: reset fails with the VM neither stopped nor deleted" "1/0/0/yes" \
+  "$rc/$(logged 'limactl stop')/$(logged 'limactl delete')/$(has "$out" "launchctl bootout $job")"
+autostarted
+mkdir -p "$work/other"
+run GH_ON=0 LIMA_JOB="$work/job" JOB_DIR="$work/other" --
+record "the job of another Lima home's VM of the same name is left alone" "0" "$(logged 'launchctl bootout')"
+fresh
+run GH_ON=0 --
+record "no job loaded: nothing to unload" "0/0" "$rc/$(logged 'launchctl bootout')"
+
+echo "a half-deleted VM (its lima.yaml is gone):"
+fresh
+mkdir -p "$vm_dir"
+run GH_ON=0 FAIL_DELETE=1 --
+record "a delete that fails says to remove the folder, not limactl delete" "1/yes/no/yes" \
+  "$rc/$(has "$out" "rm -rf $vm_dir")/$(has "$out" 'limactl delete --force')/$(has "$out" 'homefield reset --instance resettest')"
+fresh
+mkdir -p "$vm_dir"
+run VM=Broken FAIL_START=1 --
+record "...and so does a reset that finds one" "1/yes/0" "$rc/$(has "$out" "rm -rf $vm_dir")/$(logged 'limactl delete')"
 
 echo "--remove-tool:"
 # put_wrapper <dir>: the command install.sh itself writes for the install dir
