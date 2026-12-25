@@ -137,29 +137,35 @@ launch_agent_load() {
   launchctl load -w "$1"
 }
 
-# lima_autostart_unload <instance>: unload the launchd job Lima runs a VM under
-# when it starts at login. `limactl autostart disable` only disables the job for
-# the next login and removes its plist: the job stays loaded, and launchd
-# restarts a VM whose host agent is killed (#370). bootout can answer before the
-# job is gone, so the job is asked for until launchd no longer has it. The label
-# has no LIMA_HOME in it, so a job that runs in another folder is another Lima
-# home's VM of the same name, and is left alone. Returns 0 when there is no such
-# job (any more), 1 when it is still loaded after UNLOAD_WAIT seconds.
+lima_vm_dir() { printf '%s/%s' "${LIMA_HOME:-$HOME/.lima}" "$1"; }
+lima_autostart_job() { printf 'gui/%s/io.lima-vm.autostart.%s' "$(id -u)" "$1"; }
+lima_autostart_plist() { printf '%s/Library/LaunchAgents/io.lima-vm.autostart.%s.plist' "$HOME" "$1"; }
+
+# lima_autostart_loaded <instance>: whether launchd has the job Lima runs this VM
+# under when it starts at login. The label has no LIMA_HOME in it, so a job that
+# runs in another folder is another Lima home's VM of the same name: not this one.
+lima_autostart_loaded() {
+  local info dir
+  command -v launchctl >/dev/null 2>&1 || return 1
+  info="$(launchctl print "$(lima_autostart_job "$1")" 2>/dev/null)" || return 1
+  dir="$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*working directory = //p')"
+  [ -z "$dir" ] || [ "$dir" -ef "$(lima_vm_dir "$1")" ]
+}
+
+# lima_autostart_unload <instance>: unload that job. `limactl autostart disable`
+# only disables it for the next login and removes its plist: the job stays
+# loaded, and launchd restarts a VM whose host agent is killed (#370). bootout
+# can answer before the job is gone, so the job is asked for until launchd no
+# longer has it. Returns 0 when there is no such job (any more), 1 when it is
+# still loaded after UNLOAD_WAIT seconds.
 UNLOAD_WAIT=30
 lima_autostart_unload() {
-  local job dir info waited=0
-  command -v launchctl >/dev/null 2>&1 || return 0
-  job="$(lima_autostart_job "$1")"
-  info="$(launchctl print "$job" 2>/dev/null)" || return 0
-  dir="$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*working directory = //p')"
-  [ -z "$dir" ] || [ "$dir" -ef "$(lima_vm_dir "$1")" ] || return 0
-  launchctl bootout "$job" >/dev/null 2>&1 || true
-  while launchctl print "$job" >/dev/null 2>&1; do
+  local waited=0
+  lima_autostart_loaded "$1" || return 0
+  launchctl bootout "$(lima_autostart_job "$1")" >/dev/null 2>&1 || true
+  while lima_autostart_loaded "$1"; do
     [ "$waited" -lt "$UNLOAD_WAIT" ] || return 1
     sleep 1
     waited=$((waited + 1))
   done
 }
-
-lima_autostart_job() { printf 'gui/%s/io.lima-vm.autostart.%s' "$(id -u)" "$1"; }
-lima_vm_dir() { printf '%s/%s' "${LIMA_HOME:-$HOME/.lima}" "$1"; }

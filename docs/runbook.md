@@ -1660,8 +1660,9 @@ printf '%s\n' "$REMOVE" | limactl shell homefield sudo sh -c 'cd /opt/actions-ru
 unset REMOVE
 limactl autostart disable homefield
 # Unload the job too: the disable leaves it loaded, and launchd restarts a VM
-# that is killed. An error here means it was not loaded.
+# that is killed. Go on only when the print finds no service.
 launchctl bootout "gui/$(id -u)/io.lima-vm.autostart.homefield"
+launchctl print "gui/$(id -u)/io.lima-vm.autostart.homefield"
 limactl delete --force homefield
 ```
 

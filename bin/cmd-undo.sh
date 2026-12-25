@@ -163,20 +163,34 @@ delete_vm() {
 }
 
 # delete_vm_by_hand: the commands that finish a delete that failed. A VM whose
-# folder has lost its lima.yaml is one limactl refuses to delete, so its folder
-# is removed instead. reset then clears what is left of the instance; uninstall
-# would stop at "no VM".
+# folder has lost its lima.yaml is one limactl refuses to delete, or to take out
+# of start at login, so its folder and its plist are removed instead. reset then
+# clears what is left of the instance; uninstall would stop at "no VM". Only this
+# VM's own job and plist are named (see lima_autostart_loaded), and LIMA_HOME and
+# HOMEFIELD_STATE_DIR go with the commands: pasted without them, they would act
+# on the default Lima home's VM of the same name.
 delete_vm_by_hand() {
-  local dir
+  local dir plist job lima="" tool=""
   dir="$(lima_vm_dir "$INSTANCE")"
+  plist="$(lima_autostart_plist "$INSTANCE")"
+  job="$(lima_autostart_job "$INSTANCE")"
+  [ -z "${LIMA_HOME:-}" ] || lima="$(printf 'LIMA_HOME=%q ' "$LIMA_HOME")"
+  tool="$lima"
+  [ -z "${HOMEFIELD_STATE_DIR:-}" ] || tool="${lima}$(printf 'HOMEFIELD_STATE_DIR=%q ' "$HOMEFIELD_STATE_DIR")"
   echo "homefield: to finish by hand, run:" >&2
-  echo "  launchctl bootout $(lima_autostart_job "$INSTANCE")   # an error here means it is already unloaded" >&2
+  if lima_autostart_loaded "$INSTANCE"; then
+    echo "  launchctl bootout ${job}" >&2
+    echo "  launchctl print ${job}   # go on only when this finds no service" >&2
+  fi
   if [ -d "$dir" ] && [ ! -e "$dir/lima.yaml" ]; then
     printf '  rm -rf %q   # limactl cannot delete it: its lima.yaml is gone\n' "$dir" >&2
+    if [ "$(plist_env "$plist" WorkingDirectory 2>/dev/null)" -ef "$dir" ]; then
+      printf '  rm -f %q\n' "$plist" >&2
+    fi
   else
-    echo "  limactl delete --force ${INSTANCE}" >&2
+    echo "  ${lima}limactl delete --force ${INSTANCE}" >&2
   fi
-  echo "  homefield reset --instance ${INSTANCE}" >&2
+  echo "  ${tool}homefield reset --instance ${INSTANCE}" >&2
 }
 
 # delete_reset_base: delete the instance's reset base VM, when there is one.

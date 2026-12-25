@@ -659,6 +659,9 @@ mkdir -p "$work/other"
 run GH_ON=0 LIMA_JOB="$work/job" JOB_DIR="$work/other" --
 record "the job of another Lima home's VM of the same name is left alone" "0" "$(logged 'launchctl bootout')"
 fresh
+run VM=Broken FAIL_START=1 LIMA_JOB="$work/job" JOB_DIR="$work/other" --
+record "...and not named in the commands to run by hand" "1/no" "$rc/$(has "$out" 'launchctl bootout')"
+fresh
 run GH_ON=0 --
 record "no job loaded: nothing to unload" "0/0" "$rc/$(logged 'launchctl bootout')"
 
@@ -672,6 +675,20 @@ fresh
 mkdir -p "$vm_dir"
 run VM=Broken FAIL_START=1 --
 record "...and so does a reset that finds one" "1/yes/0" "$rc/$(has "$out" "rm -rf $vm_dir")/$(logged 'limactl delete')"
+# Lima cannot take it out of start at login any more, so its plist goes too.
+agent="$work/home/Library/LaunchAgents/io.lima-vm.autostart.resettest.plist"
+put_agent() { mkdir -p "${agent%/*}"; printf '<key>WorkingDirectory</key>\n<string>%s</string>\n' "$1" >"$agent"; }
+put_agent "$vm_dir"
+run VM=Broken FAIL_START=1 --
+record "its start-at-login plist is removed with it" "yes" "$(has "$out" "rm -f $agent")"
+put_agent "$work/other"
+run VM=Broken FAIL_START=1 --
+record "...unless it is another Lima home's" "no" "$(has "$out" "rm -f $agent")"
+rm -f "$agent"
+fresh
+run GH_ON=0 FAIL_DELETE=1 LIMA_HOME="$work/a b" --
+record "with LIMA_HOME set, the commands carry it and the state folder" "yes/yes" \
+  "$(has "$out" "LIMA_HOME=$work/a\\ b limactl delete --force resettest")/$(has "$out" "LIMA_HOME=$work/a\\ b HOMEFIELD_STATE_DIR=$state homefield reset --instance resettest")"
 
 echo "--remove-tool:"
 # put_wrapper <dir>: the command install.sh itself writes for the install dir
