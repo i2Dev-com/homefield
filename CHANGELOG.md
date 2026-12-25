@@ -38,8 +38,10 @@ today.
   back. Servers that cannot resolve GitHub are refused and the previous
   setting restored. `diagnose` checks for the fault and reports it as a note
   (`vm.dns` in `--json`), so it never rolls an update back. See the runbook,
-  "DNS in the VM"; Alpine containers on Docker's default bridge are not
-  covered yet (#367).
+  "DNS in the VM". Containers and `docker build` ask the same servers, through
+  `dns` in the VM's `daemon.json` (#367): without it, Alpine images still took
+  the Mac resolver's "no such name". Other settings in that file, and a `dns`
+  of your own, are kept.
 
 - Fixed: running the test suites on a Mac that uses HomeField no longer
   deletes its sleep/wake agent (#369). `tests/uninstall.sh` ran the real

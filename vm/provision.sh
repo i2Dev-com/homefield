@@ -34,8 +34,9 @@
 #   RUNNER_DNS    DNS servers for the guest, as IP addresses separated by
 #                 spaces, asked instead of the Mac's resolver. Off by default.
 #                 Saved in the guest: a later run without it keeps them, and
-#                 setting it empty goes back to the Mac's resolver. See
-#                 docs/runbook.md, "DNS in the VM", for what it costs.
+#                 setting it empty goes back to the Mac's resolver. The IPv4
+#                 ones are Docker's too (daemon.json). See docs/runbook.md,
+#                 "DNS in the VM", for what it costs.
 #   RUNNER_JOB_CLEANUP
 #                 1 adds the runner's job-completed hook: after every job,
 #                 /usr/local/sbin/homefield-job-cleanup removes stopped
@@ -88,7 +89,8 @@
 # uninstall left half done, and with --start starts it. bin/homefield
 # uninstall copies this script in and runs that when deregistering fails.
 #
-# `bash provision.sh set-dns` applies RUNNER_DNS and nothing else.
+# `bash provision.sh set-dns` applies RUNNER_DNS to the guest and nothing else;
+# Docker gets the servers from the next full run.
 set -euo pipefail
 
 # The guest helpers this script installs live beside it (vm/guest/, staged by
@@ -389,9 +391,172 @@ Domains=~."
   fi
   on_failure="$dns_next_failure"
 }
-# `bash provision.sh set-dns` does only that. bin/homefield install runs it
-# first, with no token: servers that do not work are refused while the VM can
-# still be installed again.
+# ── Docker's DNS servers ────────────────────────────────────────────────────
+# On its own, Docker gives a container every server resolved knows, Lima's
+# gateway last. musl (Alpine) asks them all at once and takes the first answer,
+# so the gateway's "no such name" won (#367), in `docker build` too. Docker's own
+# `dns` setting replaces that list.
+docker_conf="/etc/docker/daemon.json"
+docker_dns_ours="$CONFIG_DIR/docker-dns"  # the servers this script put there
+# The servers of a change Docker was not restarted for yet. A run killed in
+# between leaves it, and the next one finishes the change.
+docker_dns_pending="$CONFIG_DIR/docker-dns.pending"
+docker_conf_had=""
+docker_dns_had=""
+docker_next_failure=""
+# docker_dns_record <servers>: what is ours in daemon.json now, or nothing.
+docker_dns_record() {
+  if [ -n "$1" ]; then echo "$1" >"$docker_dns_ours"; else rm -f "$docker_dns_ours"; fi
+}
+# docker_conf_put <file>: daemon.json with that content, or none when it is
+# empty. By rename: a cut-off write would leave Docker a file it cannot read.
+docker_conf_put() {
+  local real="$docker_conf"
+  if [ ! -s "$1" ]; then
+    rm -f "$docker_conf"
+    return
+  fi
+  install -d -m 755 "${docker_conf%/*}"
+  [ ! -L "$real" ] || real="$(readlink -f "$real")"
+  new_tmp "$real.XXXXXX"
+  if [ -f "$real" ]; then cp -p "$real" "$tmp"; else chmod 644 "$tmp"; fi
+  # Chained: set -e is off when this puts the old file back.
+  cat "$1" >"$tmp" && sync "$tmp" && mv -f "$tmp" "$real"
+}
+# docker_restart: reset-failed, because systemd refuses a unit that was started
+# a few times in a row, by a hook for example.
+docker_restart() {
+  systemctl reset-failed docker || true
+  systemctl restart docker && rm -f "$docker_dns_pending"
+}
+# docker_dns_revert: the files as they were, and Docker started on them.
+docker_dns_revert() {
+  echo "provision.sh: putting Docker's previous settings back" >&2
+  docker_conf_put "$docker_conf_had"
+  docker_dns_record "$docker_dns_had"
+  docker_restart || {
+    echo "provision.sh: could not restart Docker; see journalctl -u docker" >&2
+    return 1
+  }
+}
+# docker_dns_undo: the on_failure step for a run cut off during the change.
+docker_dns_undo() {
+  docker_dns_revert || true
+  [ -z "$docker_next_failure" ] || "$docker_next_failure"
+}
+# docker_dns_plan <daemon.json> <new> <old> <ours> <pending> <servers>: prints a
+# verdict and the servers wanted, and writes the new file and the one to go back
+# to (empty: no file). A function, not a here-document inside $( ), where bash
+# 3.2 (the tests on macOS) misreads an apostrophe.
+docker_dns_plan() {
+  python3 - "$@" <<'PY'
+import ipaddress, json, os, sys
+conf, out, back, ours, pending, servers = sys.argv[1:]
+def usable(s):
+    try:
+        a = ipaddress.ip_address(s)
+    except ValueError:  # 1.1.1.1:5353, which resolved takes and Docker does not
+        return False
+    return a.version == 4 and not a.is_loopback and not a.is_unspecified
+def write(path, d):
+    with open(path, "w", encoding="utf-8") as f:
+        if d:
+            f.write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+# 1.1.1.1#name is resolved's too: the name is for DNS over TLS.
+want = [s for s in dict.fromkeys(s.split("#")[0] for s in servers.split()) if usable(s)]
+raw = open(conf, "rb").read() if os.path.exists(conf) else b""
+try:
+    text = raw.decode("utf-8-sig")
+    d = json.loads(text) if text.strip() else {}
+except ValueError:
+    d = None
+if not isinstance(d, dict):
+    print("unreadable" if want or ours else "none")
+    sys.exit()
+now = d.get("dns")
+if now is not None and now not in (ours.split(), pending.split()[1:]):
+    print("theirs" if want and now != want else "theirs-too")
+    sys.exit()
+rest = {k: v for k, v in d.items() if k != "dns"}
+if (now or []) == want and not pending:
+    print(" ".join(["same"] + want))
+    sys.exit()
+write(out, {**rest, "dns": want} if want else rest)
+if pending:  # Docker never ran with this one: going back is without it
+    write(back, rest)
+else:
+    open(back, "wb").write(raw)
+print(" ".join(["change"] + want))
+PY
+}
+# sync_docker_dns: the guest's own servers into daemon.json, on every full run,
+# so a VM set up before this, or by set-dns, gets them. Those are --dns's and
+# any in the user's resolved.conf files, as resolved itself adds them up: what
+# containers got before, less the gateway. Every other key is kept, and so is a
+# `dns` this script did not write. IPv4 only: containers on the default bridge
+# have no IPv6, and a list of nothing else would leave them without DNS. No
+# loopback either: in a container that is the container. Docker is restarted
+# only for a change; it does not reload `dns`.
+sync_docker_dns() {
+  local servers="" pending="" verdict next new f files=()
+  if [ -f "$dns_dropin" ]; then
+    for f in "${dns_dropin%/*/*}/resolved.conf" "${dns_dropin%/*}"/*.conf; do
+      [ ! -f "$f" ] || files+=("$f")
+    done
+    # An empty DNS= clears the servers before it.
+    servers="$(awk '/^[ \t]*DNS[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); l = ($0 == "") ? "" : l " " $0 } END { print l }' "${files[@]}")"
+  fi
+  docker_dns_had=""
+  [ ! -f "$docker_dns_ours" ] || docker_dns_had="$(cat "$docker_dns_ours")"
+  if [ -f "$docker_dns_pending" ]; then pending="pending $(cat "$docker_dns_pending")"; fi
+  new_tmp
+  next="$tmp"
+  new_tmp
+  docker_conf_had="$tmp"
+  verdict="$(docker_dns_plan "$docker_conf" "$next" "$docker_conf_had" "$docker_dns_had" "$pending" "$servers")"
+  new="${verdict#* }"
+  [ "$new" != "$verdict" ] || new=""
+  case "$verdict" in
+    none) return 0 ;;
+    same*)
+      docker_dns_record "$new"
+      return 0
+      ;;
+    theirs*)
+      # Not ours any more, whatever was recorded.
+      docker_dns_record ""
+      rm -f "$docker_dns_pending"
+      [ "$verdict" != theirs ] ||
+        echo "provision.sh: ${docker_conf} has a dns setting of its own; containers keep using it, not the DNS servers of this VM" >&2
+      return 0
+      ;;
+    unreadable)
+      echo "provision.sh: ${docker_conf} is not a JSON object; left alone, so containers do not follow the DNS servers of this VM" >&2
+      return 0
+      ;;
+  esac
+  [ -z "$pending" ] || docker_dns_had=""
+  docker_next_failure="$on_failure"
+  on_failure=docker_dns_undo
+  echo "$new" >"$docker_dns_pending"
+  sync "$docker_dns_pending"
+  docker_conf_put "$next"
+  docker_dns_record "$new"
+  echo "provision.sh: restarting Docker with the DNS servers for containers: ${new:-the ones of this VM}"
+  if ! docker_restart; then
+    # Such as a --dns flag of the user's on dockerd, which it does not take
+    # together with the setting. Docker worked before, so go on with that.
+    on_failure="$docker_next_failure"
+    docker_dns_revert
+    echo "provision.sh: Docker did not start with the dns setting (journalctl -u docker says why); containers do not follow the DNS servers of this VM" >&2
+    return 0
+  fi
+  on_failure="$docker_next_failure"
+}
+
+# `bash provision.sh set-dns` does only the guest's part. bin/homefield install
+# runs it first, with no token: servers that do not work are refused while the
+# VM can still be installed again.
 if [ "${1:-}" = set-dns ]; then
   apply_dns
   exit
@@ -766,6 +931,10 @@ apt-get install -y -q \
 if [ -n "${RUNNER_EXTRA_PACKAGES+set}" ]; then
   printf '%s\n' ${extra_packages[@]+"${extra_packages[@]}"} >"$CONFIG_DIR/extra-packages"
 fi
+# A run cut off during a change of Docker's DNS servers may have left it with a
+# file it does not start with: settle that first, or no run would get past the
+# next line.
+[ ! -f "$docker_dns_pending" ] || sync_docker_dns
 systemctl enable --now docker
 
 # ── Runner user ─────────────────────────────────────────────────────────────
@@ -790,6 +959,8 @@ for hook in "$CONFIG_DIR"/provision.d/*.sh; do
     exit 1
   fi
 done
+# After the hooks: one of them may write daemon.json itself.
+sync_docker_dns
 
 # ── Runner binary ───────────────────────────────────────────────────────────
 # Download and verify *before* touching the running service, so a bad pin or a
