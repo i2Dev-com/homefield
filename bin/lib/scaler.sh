@@ -903,7 +903,12 @@ scale_grow() {
     [ "${SCALE_GROUP[i]}" = "$PRIMARY_GROUP" ] || continue
     idx="$(fleet_index "${SCALE_NAME[i]}")"
     [ "$idx" != -1 ] && [ "${FLEET_STATUS[idx]}" = Stopped ] || continue
-    if scale_exec start --instance "${SCALE_NAME[i]}"; then
+    # A nonzero start with the VM up is a runner that was not online yet
+    # (#372): the spare is started all the same, and without the fresh idle
+    # clock below the next tick would stop it before it takes a job. Its
+    # flipped repositories come back through the tick's restore retry.
+    if scale_exec start --instance "${SCALE_NAME[i]}" ||
+      [ "$(vm_status_of "${SCALE_NAME[i]}")" = Running ]; then
       SCALE_BUSY[i]="$now"
       scale_record_write ||
         echo "homefield: fleet watch: started ${SCALE_NAME[i]} but could not record it; it will be recorded again on the next demand ($(scale_file))" >&2
@@ -1335,8 +1340,14 @@ scale_wake() {
 scale_wake_start() {
   local name="$1" ready=0
   if ! scale_exec start --instance "$name"; then
-    echo "homefield: fleet watch: could not start ${name} (log above); the fleet stays dark" >&2
-    return 1
+    # `start` asks GitHub once and exits nonzero when the runner is not online
+    # yet, which a fresh boot often is not (#372). The VM being up is what
+    # decides: the wait below is for exactly that runner.
+    if [ "$(vm_status_of "$name")" != Running ]; then
+      echo "homefield: fleet watch: could not start ${name} (log above); the fleet stays dark" >&2
+      return 1
+    fi
+    log "fleet watch: ${name} is up, but start did not see its runner online; waiting for it"
   fi
   INSTANCE="$name"
   wake_runner_ready || ready=$?

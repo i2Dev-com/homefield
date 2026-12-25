@@ -43,6 +43,12 @@ today.
   the Mac resolver's "no such name". Other settings in that file, and a `dns`
   of your own, are kept.
 
+- Fixed: a VM the demand scaler starts is no longer reported as "could not
+  start" when it is up and its runner connects a few seconds later (#372). The
+  scaler now goes on to its online wait and routes the flipped repositories
+  back, and a spare started that way keeps its idle clock, so the next tick
+  does not stop it before it takes a job.
+
 - Fixed: running the test suites on a Mac that uses HomeField no longer
   deletes its sleep/wake agent (#369). `tests/uninstall.sh` ran the real
   uninstall with the caller's `HOME`. `tests/run-suites.sh` now gives every
