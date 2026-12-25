@@ -627,9 +627,13 @@ run_dns "2620:fe::fe"
 rc=$?
 record "IPv6 servers only: Docker goes back to its own list" "0 none 4" "$rc $(docker_now)"
 fresh_docker '{"registry-mirrors": ["https://m.example"], "log-level": "warn"}'
+chmod 640 "$djson"
+ln "$djson" "$work/old-daemon.json"
 run_dns "9.9.9.9"
 rc=$?
 record "a daemon.json of the user's: the other keys stay" '0 {"registry-mirrors":["https://m.example"],"log-level":"warn","dns":["9.9.9.9"]} 1' "$rc $(docker_now)"
+record "...replaced by rename, with its mode, and no temp file left" "yes/1/1" \
+  "$([ "$djson" -ef "$work/old-daemon.json" ] && echo no || echo yes)/$(find "$djson" -perm 640 | grep -c .)/$(find "$work/docker" -type f | wc -l | tr -d ' ')"
 run_dns ""
 rc=$?
 record "...and RUNNER_DNS empty takes out only ours" '0 {"registry-mirrors":["https://m.example"],"log-level":"warn"} 2' "$rc $(docker_now)"

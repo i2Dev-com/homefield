@@ -408,6 +408,21 @@ docker_next_failure=""
 docker_dns_record() {
   if [ -n "$1" ]; then echo "$1" >"$docker_dns_ours"; else rm -f "$docker_dns_ours"; fi
 }
+# docker_conf_put <file>: daemon.json with that content, or none when it is
+# empty. By rename: a cut-off write would leave Docker a file it cannot read.
+docker_conf_put() {
+  local real="$docker_conf"
+  if [ ! -s "$1" ]; then
+    rm -f "$docker_conf"
+    return
+  fi
+  install -d -m 755 "${docker_conf%/*}"
+  [ ! -L "$real" ] || real="$(readlink -f "$real")"
+  new_tmp "$real.XXXXXX"
+  if [ -f "$real" ]; then cp -p "$real" "$tmp"; else chmod 644 "$tmp"; fi
+  # Chained: set -e is off when this puts the old file back.
+  cat "$1" >"$tmp" && sync "$tmp" && mv -f "$tmp" "$real"
+}
 # docker_restart: reset-failed, because systemd refuses a unit that was started
 # a few times in a row, by a hook for example.
 docker_restart() {
@@ -417,7 +432,7 @@ docker_restart() {
 # docker_dns_revert: the files as they were, and Docker started on them.
 docker_dns_revert() {
   echo "provision.sh: putting Docker's previous settings back" >&2
-  if [ -s "$docker_conf_had" ]; then cat "$docker_conf_had" >"$docker_conf"; else rm -f "$docker_conf"; fi
+  docker_conf_put "$docker_conf_had"
   docker_dns_record "$docker_dns_had"
   docker_restart || {
     echo "provision.sh: could not restart Docker; see journalctl -u docker" >&2
@@ -429,33 +444,12 @@ docker_dns_undo() {
   docker_dns_revert || true
   [ -z "$docker_next_failure" ] || "$docker_next_failure"
 }
-# sync_docker_dns: the guest's own servers into daemon.json, on every full run,
-# so a VM set up before this, or by set-dns, gets them. Those are --dns's and
-# any in the user's resolved.conf files, as resolved itself adds them up: what
-# containers got before, less the gateway. Every other key is kept, and so is a
-# `dns` this script did not write. IPv4 only: containers on the default bridge
-# have no IPv6, and a list of nothing else would leave them without DNS. No
-# loopback either: in a container that is the container. Docker is restarted
-# only for a change; it does not reload `dns`.
-sync_docker_dns() {
-  local servers="" pending="" verdict next new f files=()
-  if [ -f "$dns_dropin" ]; then
-    for f in "${dns_dropin%/*/*}/resolved.conf" "${dns_dropin%/*}"/*.conf; do
-      [ ! -f "$f" ] || files+=("$f")
-    done
-    # An empty DNS= clears the servers before it.
-    servers="$(awk '/^[ \t]*DNS[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); l = ($0 == "") ? "" : l " " $0 } END { print l }' "${files[@]}")"
-  fi
-  docker_dns_had=""
-  [ ! -f "$docker_dns_ours" ] || docker_dns_had="$(cat "$docker_dns_ours")"
-  if [ -f "$docker_dns_pending" ]; then pending="pending $(cat "$docker_dns_pending")"; fi
-  new_tmp
-  next="$tmp"
-  new_tmp
-  docker_conf_had="$tmp"
-  # Prints a verdict and the servers wanted; writes the new file and the one to
-  # go back to (empty: no file).
-  verdict="$(python3 - "$docker_conf" "$next" "$docker_conf_had" "$docker_dns_had" "$pending" "$servers" <<'PY'
+# docker_dns_plan <daemon.json> <new> <old> <ours> <pending> <servers>: prints a
+# verdict and the servers wanted, and writes the new file and the one to go back
+# to (empty: no file). A function, not a here-document inside $( ), where bash
+# 3.2 (the tests on macOS) misreads an apostrophe.
+docker_dns_plan() {
+  python3 - "$@" <<'PY'
 import ipaddress, json, os, sys
 conf, out, back, ours, pending, servers = sys.argv[1:]
 def usable(s):
@@ -494,7 +488,32 @@ else:
     open(back, "wb").write(raw)
 print(" ".join(["change"] + want))
 PY
-)"
+}
+# sync_docker_dns: the guest's own servers into daemon.json, on every full run,
+# so a VM set up before this, or by set-dns, gets them. Those are --dns's and
+# any in the user's resolved.conf files, as resolved itself adds them up: what
+# containers got before, less the gateway. Every other key is kept, and so is a
+# `dns` this script did not write. IPv4 only: containers on the default bridge
+# have no IPv6, and a list of nothing else would leave them without DNS. No
+# loopback either: in a container that is the container. Docker is restarted
+# only for a change; it does not reload `dns`.
+sync_docker_dns() {
+  local servers="" pending="" verdict next new f files=()
+  if [ -f "$dns_dropin" ]; then
+    for f in "${dns_dropin%/*/*}/resolved.conf" "${dns_dropin%/*}"/*.conf; do
+      [ ! -f "$f" ] || files+=("$f")
+    done
+    # An empty DNS= clears the servers before it.
+    servers="$(awk '/^[ \t]*DNS[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); l = ($0 == "") ? "" : l " " $0 } END { print l }' "${files[@]}")"
+  fi
+  docker_dns_had=""
+  [ ! -f "$docker_dns_ours" ] || docker_dns_had="$(cat "$docker_dns_ours")"
+  if [ -f "$docker_dns_pending" ]; then pending="pending $(cat "$docker_dns_pending")"; fi
+  new_tmp
+  next="$tmp"
+  new_tmp
+  docker_conf_had="$tmp"
+  verdict="$(docker_dns_plan "$docker_conf" "$next" "$docker_conf_had" "$docker_dns_had" "$pending" "$servers")"
   new="${verdict#* }"
   [ "$new" != "$verdict" ] || new=""
   case "$verdict" in
@@ -520,12 +539,8 @@ PY
   docker_next_failure="$on_failure"
   on_failure=docker_dns_undo
   echo "$new" >"$docker_dns_pending"
-  if [ -s "$next" ]; then
-    install -d -m 755 "${docker_conf%/*}"
-    cat "$next" >"$docker_conf"
-  else
-    rm -f "$docker_conf"
-  fi
+  sync "$docker_dns_pending"
+  docker_conf_put "$next"
   docker_dns_record "$new"
   echo "provision.sh: restarting Docker with the DNS servers for containers: ${new:-the ones of this VM}"
   if ! docker_restart; then
