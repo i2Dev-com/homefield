@@ -263,7 +263,8 @@ ensure_vm() {
 # has no mounts. stdin is closed, or `limactl shell` would swallow whatever is
 # typed ahead, such as a token meant for the prompt; guest_stdin is for the
 # two calls that feed a token in on purpose.
-guest() { limactl shell --workdir / "$INSTANCE" "$@" </dev/null; }
+# `limactl shell` starts a stopped VM; with GUEST_NO_START set it fails instead.
+guest() { limactl shell ${GUEST_NO_START:+--start=false} --workdir / "$INSTANCE" "$@" </dev/null; }
 guest_stdin() { limactl shell --workdir / "$INSTANCE" "$@"; }
 
 # The VM is the isolation boundary, so nothing runs in it until it is shown to

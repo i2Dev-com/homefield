@@ -826,6 +826,12 @@ case "$1" in
   stop) [ -z "${STOP_FAIL:-}" ] || { echo "limactl: could not stop" >&2; exit 1; } ;;
   shell)
     # guest() calls: limactl shell --workdir / <vm> [--] <through> <cmd> ...
+    # A VM that stopped after it was listed: Lima starts it unless told not to.
+    if [ "$2" = --start=false ]; then
+      shift
+      [ -z "${SHELL_STOPPED:-}" ] || exit 1
+    elif [ -n "${SHELL_STOPPED:-}" ]; then echo "started by shell" >>"$CALLS"
+    fi
     vm="$4"
     shift 4
     [ "$1" != sudo ] || shift
@@ -836,6 +842,7 @@ case "$1" in
           *'test -f'*) [ "${REG:-0}" = 0 ] && echo yes || echo no ;;
           *pgrep*)
             [ -z "${PGREP_FAIL:-}" ] || exit 2
+            [ "${PGREP_HANG:-}" != "$vm" ] || sleep 20
             if [ -n "${JOBS_DIR:-}" ]; then [ -f "$JOBS_DIR/$vm" ] && echo yes || echo no
             else [ "${JOB:-no}" = yes ] && echo yes || echo no
             fi ;;
@@ -2122,8 +2129,24 @@ busy LIMA_ROWS="$two"
 record "...a job in the second VM: yes" "0/yes" "$rc/$out"
 busy LIMA_ROWS=$'homefield Running\nsecond Stopped\n'
 record "...a stopped VM is not asked (asking would start it)" "0/no/0" "$rc/$out/$(grep -c '^limactl shell.* second ' "$calls" || true)"
+busy LIMA_ROWS="$two" SHELL_STOPPED=1
+record "...a VM that stopped meanwhile is not started: unknown" "0/unknown/no" "$rc/$out/$(has "$(cat "$calls")" 'started by shell')"
 busy LIMA_ROWS="$two" PGREP_FAIL=1
 record "...a VM that cannot be asked: unknown" "0/unknown" "$rc/$out"
+# The first VM hangs: the second one's yes is on stdout before the run ends.
+rm -f "$work/busy-out"
+env -i HOME="$work/home" PATH="$stubs" CALLS="$calls" HOMEFIELD_STATE_DIR="$state" CLOCK_EPOCH="$CLOCK_EPOCH" \
+  LIMA_HOME="$work/home/.lima" JOBS_DIR="$work/jobs" LIMA_ROWS="$two" PGREP_HANG=homefield \
+  "$BASH_BIN" "$ROOT/bin/homefield" route-watch busy >"$work/busy-out" 2>/dev/null </dev/null &
+busy_pid=$!
+r=no
+for _ in $(seq 1 150); do
+  [ ! -s "$work/busy-out" ] || { r="$(cat "$work/busy-out")"; break; }
+  sleep 0.1
+done
+kill -0 "$busy_pid" 2>/dev/null || r="$r, but only at the end"
+record "...a VM that hangs does not hide another's job" "yes" "$r"
+wait "$busy_pid"
 record "...no run is recorded and no marker written: the scaler does not stand down" "no" \
   "$([ -e "$state/route-watcher" ] && echo yes || echo no)"
 rm -f "$work/jobs/second"
@@ -2159,8 +2182,8 @@ PYEOF
   busy_stub="$work/busy-stub.sh"
   cat >"$busy_stub" <<EOF
 #!/usr/bin/env bash
-[ "\$(cat "$work/busy")" != hang ] || sleep 60
 cat "$work/busy"
+! grep -q hang "$work/busy" || sleep 60
 EOF
   chmod +x "$busy_stub"
   aw_out="$(python3 - "$ROOT/bin/route-watcher.py" "$busy_stub" "$work/busy" 2>"$work/aw-err" <<'PYEOF'
@@ -2169,7 +2192,7 @@ spec = importlib.util.spec_from_file_location("rw", sys.argv[1])
 rw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rw)
 rw.HOMEFIELD = sys.argv[2]
-rw.AWAKE_CHECK_BUDGET = 5
+rw.AWAKE_CHECK_BUDGET = 60
 calls = []
 class FakeIOKit:
     def IOPMAssertionCreateWithName(self, kind, level, name, ref):
@@ -2179,19 +2202,26 @@ class FakeIOKit:
     def IOPMAssertionRelease(self, assertion):
         calls.append(f"release{assertion}")
         return 0
+    def IOCancelPowerChange(self, port, token):
+        calls.append(f"refuse{token}")
+    def IOAllowPowerChange(self, port, token):
+        calls.append(f"allow{token}")
 rw.IOKit = FakeIOKit()
 def step(hold, answer):
     with open(sys.argv[3], "w") as f:
         f.write(answer + "\n")
     hold.update(rw.job_state())
 hold = rw.AwakeHold()
-for answer in ("no", "yes", "yes", "unknown", "garbage", "yes", "no", "no"):
+for answer in ("no", "yes", "yes", "unknown", "garbage", "no", "no", "yes", "no", "no", "no", "no"):
     step(hold, answer)
 print(" ".join(calls))
 calls.clear()
-rw.AWAKE_CHECK_BUDGET = 0.5
+rw.AWAKE_CHECK_BUDGET = 3
 step(hold, "hang")
-print("hang", hold.unknown, rw.awake_proc)
+print("hang", hold.unknown, len(rw.awake_procs))
+with open(sys.argv[3], "w") as f:
+    f.write("yes\nhang\n")
+print(rw.job_state())
 hold.update("yes")
 for _ in range(rw.AWAKE_UNKNOWN_MAX - 1):
     hold.update("unknown")
@@ -2199,12 +2229,31 @@ print(" ".join(calls))
 hold.update("unknown")
 hold.update("unknown")
 print(" ".join(calls))
+# macOS asks to sleep: refused with a job, allowed without.
+calls.clear()
+rw.AWAKE_CHECK_BUDGET = 60
+for answer in ("yes", "no"):
+    with open(sys.argv[3], "w") as f:
+        f.write(answer + "\n")
+    rw.awake_hold = rw.AwakeHold()
+    rw.answer_idle_sleep(1, 42)
+print(" ".join(calls))
+# The check cannot even start: unanswered, so a hold still ends.
+calls.clear()
+rw.HOMEFIELD = "/nonexistent/homefield"
+hold.update("yes")
+for _ in range(rw.AWAKE_UNKNOWN_MAX):
+    hold.check()
+print(" ".join(calls))
 PYEOF
 )"
-  record "one hold from the first yes to the first no, through unanswered checks" "hold release7" "$(sed -n 1p <<<"$aw_out")"
-  record "a check that hangs is killed and counts as unanswered" "hang 1 None" "$(sed -n 2p <<<"$aw_out")"
+  record "one hold until no job was seen three times in a row, through unanswered checks" "hold release7" "$(sed -n 1p <<<"$aw_out")"
+  record "a check that hangs is killed and counts as unanswered" "hang 1 0" "$(sed -n 2p <<<"$aw_out")"
+  record "...unless another VM said yes before it was killed" "yes" "$(sed -n 3p <<<"$aw_out")"
   record "a VM that stops answering: held for a while, then let go once" "hold/hold release7" \
-    "$(sed -n 3p <<<"$aw_out")/$(sed -n 4p <<<"$aw_out")"
+    "$(sed -n 4p <<<"$aw_out")/$(sed -n 5p <<<"$aw_out")"
+  record "macOS asks to sleep: refused while a job runs, allowed without one" "hold refuse42 allow42" "$(sed -n 6p <<<"$aw_out")"
+  record "a check that cannot start does not hold the Mac awake for good" "hold release7" "$(sed -n 7p <<<"$aw_out")"
   record "HOMEFIELD_WATCH_KEEP_AWAKE: on by default, off with 0" "True False" \
     "$(for v in "" 0; do HOMEFIELD_WATCH_KEEP_AWAKE="$v" python3 -c 'import importlib.util, sys
 spec = importlib.util.spec_from_file_location("rw", sys.argv[1])

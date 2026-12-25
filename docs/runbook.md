@@ -909,8 +909,10 @@ A Mac that goes to sleep loses the job its runner has (#371). The agent
 therefore keeps the Mac awake while any HomeField VM on it runs a job, on
 battery too. It checks every 30 seconds and holds a macOS power assertion, as
 `caffeinate -i` does, until the job ends; `pmset -g assertions` lists it as
-"HomeField: a CI job is running". If the VMs stop answering, it lets go after
-about five minutes.
+"HomeField: a CI job is running". It lets go about a minute after the last job,
+so that a queued job can follow, or after about five minutes when the VMs stop
+answering. When macOS is about to sleep between two checks, the agent checks
+once more and refuses if a job has started.
 
 - It stops only idle sleep. Closing the lid, choosing Sleep or running out of
   battery still puts the Mac to sleep, and the job is lost.

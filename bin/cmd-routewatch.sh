@@ -820,27 +820,39 @@ route_watch_restore_retry() {
 }
 
 # route_watch_busy: whether any HomeField VM on this Mac runs a job, for the
-# agent, which keeps the Mac awake while one does (#371). Prints yes, no, or
-# unknown when no job was seen but some VM, or Lima, could not be asked. Every
-# Running VM counts, whatever its auto_route: idle sleep takes them all down.
-# Only reads: no run marker, no record, and a stopped VM is not asked, because
-# asking would start it.
+# agent, which keeps the Mac awake while one does (#371). Prints yes for each VM
+# that does; when none does, no, or unknown when some VM, or Lima, could not be
+# asked. The VMs are asked at the same time and a yes is printed as it comes, so
+# one that hangs cannot hide another's job: the agent ends the run after its
+# budget and reads what was printed. Every Running VM counts, whatever its
+# auto_route: idle sleep takes them all down. Only reads: no run marker, no
+# record, and a VM stopped since it was listed is not started by the question.
 route_watch_busy() {
-  local list name status rc answer=no
+  local list name status pid rc answer=no pids=""
   list="$(vm_instances)" || { echo unknown; return 0; }
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     INSTANCE="$name"
     status="$(vm_status)" || { answer=unknown; continue; }
     [ "$status" = Running ] || continue
-    rc=0
-    job_running </dev/null || rc=$?
-    case "$rc" in
-      0) echo yes; return 0 ;;
-      2) answer=unknown ;;
-    esac
+    (
+      rc=0
+      GUEST_NO_START=1 job_running || rc=$?
+      [ "$rc" != 0 ] || echo yes
+      exit "$rc"
+    ) </dev/null &
+    pids="$pids $!"
   done <<<"$list"
-  echo "$answer"
+  for pid in $pids; do
+    rc=0
+    wait "$pid" || rc=$?
+    case "$rc" in
+      0) answer=yes ;;
+      1) ;;
+      *) [ "$answer" = yes ] || answer=unknown ;;
+    esac
+  done
+  [ "$answer" = yes ] || echo "$answer"
 }
 
 # cmd_route_watch <sleep|wake|busy>: one watcher run (busy: see route_watch_busy). The per-VM work goes through
