@@ -43,6 +43,12 @@ today.
   the Mac resolver's "no such name". Other settings in that file, and a `dns`
   of your own, are kept.
 
+- Fixed: `reset` and `uninstall` delete a VM that starts at login for good
+  (#370). `limactl autostart disable` leaves the launchd job loaded, so launchd
+  restarted the VM as it was killed: the delete failed half-way, or reported
+  success and the VM came back. The job is now unloaded first, and a delete
+  that fails prints commands that work on a half-deleted VM too.
+
 - Fixed: scale-to-zero no longer lets GitHub remove a sleeping VM's runner
   without a word (#368). GitHub drops a runner that has not connected for more
   than 14 days, which a dark VM reached when another Mac took every job. The

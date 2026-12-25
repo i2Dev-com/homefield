@@ -142,13 +142,55 @@ deregister_runner() {
 }
 
 # delete_vm: takes the VM out of start at login, stops it and deletes it.
-# Returns limactl delete's status when that fails: uninstall calls it as a plain
-# command, so errexit ends it as before; reset checks the status.
+# Returns nonzero when that fails, after saying how to finish by hand: uninstall
+# calls it as a plain command, so errexit ends it; reset checks the status. The
+# launchd job goes before the forced stop, or launchd starts the VM again in the
+# middle of the delete, which leaves it half-deleted (#370). A job that will not
+# unload therefore stops the delete.
 delete_vm() {
   limactl autostart disable "$INSTANCE" >/dev/null 2>&1 || limactl start-at-login --enabled=false "$INSTANCE" >/dev/null 2>&1 || true
+  if ! lima_autostart_unload "$INSTANCE"; then
+    echo "homefield: launchd still runs VM ${INSTANCE} and would restart it during the delete, so it was not deleted" >&2
+    delete_vm_by_hand
+    return 1
+  fi
   limactl stop --force "$INSTANCE" >/dev/null 2>&1 || true
-  limactl delete --force "$INSTANCE" || return $?
+  limactl delete --force "$INSTANCE" || {
+    delete_vm_by_hand
+    return 1
+  }
   log "deleted VM ${INSTANCE}"
+}
+
+# delete_vm_by_hand: the commands that finish a delete that failed. A VM whose
+# folder has lost its lima.yaml is one limactl refuses to delete, or to take out
+# of start at login, so its folder and its plist are removed instead. reset then
+# clears what is left of the instance; uninstall would stop at "no VM". Only this
+# VM's own job and plist are named (see lima_autostart_loaded), and LIMA_HOME and
+# HOMEFIELD_STATE_DIR go with the commands: pasted without them, they would act
+# on the default Lima home's VM of the same name.
+delete_vm_by_hand() {
+  local dir plist job lima="" tool=""
+  dir="$(lima_vm_dir "$INSTANCE")"
+  plist="$(lima_autostart_plist "$INSTANCE")"
+  job="$(lima_autostart_job "$INSTANCE")"
+  [ -z "${LIMA_HOME:-}" ] || lima="$(printf 'LIMA_HOME=%q ' "$LIMA_HOME")"
+  tool="$lima"
+  [ -z "${HOMEFIELD_STATE_DIR:-}" ] || tool="${lima}$(printf 'HOMEFIELD_STATE_DIR=%q ' "$HOMEFIELD_STATE_DIR")"
+  echo "homefield: to finish by hand, run:" >&2
+  if lima_autostart_loaded "$INSTANCE"; then
+    echo "  launchctl bootout ${job}" >&2
+    echo "  launchctl print ${job}   # go on only when this finds no service" >&2
+  fi
+  if [ -d "$dir" ] && [ ! -e "$dir/lima.yaml" ]; then
+    printf '  rm -rf %q   # limactl cannot delete it: its lima.yaml is gone\n' "$dir" >&2
+    if [ "$(plist_env "$plist" WorkingDirectory 2>/dev/null)" -ef "$dir" ]; then
+      printf '  rm -f %q\n' "$plist" >&2
+    fi
+  else
+    echo "  ${lima}limactl delete --force ${INSTANCE}" >&2
+  fi
+  echo "  ${tool}homefield reset --instance ${INSTANCE}" >&2
 }
 
 # delete_reset_base: delete the instance's reset base VM, when there is one.
@@ -503,8 +545,10 @@ reset_vm() {
   if [ -n "$vm" ]; then
     if [ "$vm" != Running ]; then
       log "starting VM ${INSTANCE}"
-      limactl start --tty=false "$INSTANCE" ||
-        die "could not start VM ${INSTANCE} to look for a registered runner; if one registered, remove it on GitHub's runners page, then delete the VM by hand: limactl delete --force ${INSTANCE}"
+      limactl start --tty=false "$INSTANCE" || {
+        delete_vm_by_hand
+        die "could not start VM ${INSTANCE} to look for a registered runner; if one registered, remove it on GitHub's runners page, then delete the VM with the commands above"
+      }
       # Started after the confirmation: idle check, stop, then the settings
       # and GitHub reads, in that order, with no window between.
       reset_inspect stop
@@ -540,7 +584,7 @@ reset_vm() {
       # fails the reset's cleanup, like a VM that cannot be deleted.
       reset_base_cleanup
     else
-      rep "VM ${INSTANCE}: could not be deleted (limactl said why above); delete it by hand: limactl delete --force ${INSTANCE}"
+      rep "VM ${INSTANCE}: could not be deleted; the commands to finish by hand are above"
       RESET_RC=1
       # The VM is still there: the token guard's record has to survive (see
       # reset_state_file).
@@ -665,7 +709,10 @@ cmd_reset() {
   local vm line
   # Not vm_lookup: a VM Lima cannot describe is the usual half-built one, and
   # the way out has to be named.
-  VM_STATUS="$(vm_status)" || die "could not ask Lima about VM ${INSTANCE} (limactl list failed, or lists it without a status), so reset cannot tell what is there. If its runner registered, remove that on GitHub's runners page first; then delete the VM by hand: limactl delete --force ${INSTANCE}"
+  VM_STATUS="$(vm_status)" || {
+    delete_vm_by_hand
+    die "could not ask Lima about VM ${INSTANCE} (limactl list failed, or lists it without a status), so reset cannot tell what is there. If its runner registered, remove that on GitHub's runners page first; then delete the VM with the commands above"
+  }
   vm="$VM_STATUS"
   R_REG=0
   R_ON=2
