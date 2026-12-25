@@ -257,6 +257,26 @@ dg_collect_watcher() {
   return 0
 }
 
+# dg_collect_sleep: a hint when this Mac goes to sleep on its own and nothing
+# keeps it awake during a job (#371): the sleep/wake agent does, when it is
+# installed and not told otherwise. `pmset -g custom` lists every power source's
+# settings, and `sleep 0` is never.
+dg_collect_sleep() {
+  local plist settings why
+  command -v pmset >/dev/null 2>&1 || return 0
+  settings="$(pmset -g custom 2>/dev/null)" || return 0
+  printf '%s\n' "$settings" | awk '$1 == "sleep" && $2 > 0 { found = 1 } END { exit !found }' || return 0
+  plist="$(route_watcher_plist_path)"
+  if [ ! -f "$plist" ]; then
+    why="bin/homefield upgrade --auto-route installs the agent that keeps it awake"
+  elif [ "$(plist_env "$plist" HOMEFIELD_WATCH_KEEP_AWAKE 2>/dev/null)" = 0 ]; then
+    why="HOMEFIELD_WATCH_KEEP_AWAKE=0 turned that off"
+  else
+    return 0
+  fi
+  dg_hint "this Mac sleeps when idle, and a job running then is lost: ${why} (docs/runbook.md, \"Staying awake during a job\")"
+}
+
 # dg_collect_state: the instance's own state file — the ephemeral mode and
 # its error records — Mac-level reads, like the watcher's, so they are
 # asked even when the VM is not. An error record is a problem: the runner
@@ -853,6 +873,7 @@ diagnose_single() {
   dg_collect_vm
   dg_collect_state
   dg_collect_watcher
+  dg_collect_sleep
   dg_collect_scaler
   dg_collect_webhook
   dg_collect_group

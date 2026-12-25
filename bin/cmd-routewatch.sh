@@ -547,7 +547,7 @@ route_watcher_install() {
   agent_env_from_shell HOMEFIELD_STATE_DIR LIMA_HOME
   # shellcheck disable=SC2086  # a list of names
   agent_env_from_shell_or_plist "$plist" HOMEFIELD_WATCH_SLEEP_BUDGET \
-    HOMEFIELD_WATCH_WAKE_BUDGET $TICK_ENV_VARS || return 1
+    HOMEFIELD_WATCH_WAKE_BUDGET HOMEFIELD_WATCH_KEEP_AWAKE $TICK_ENV_VARS || return 1
   launch_agent_write_python "$plist" com.homefield.route-watcher "$log" "$ROOT/bin/route-watcher.py" || {
     echo "homefield: could not write ${plist}; the route watcher was not installed" >&2
     return 1
@@ -819,7 +819,43 @@ route_watch_restore_retry() {
   return "$rc"
 }
 
-# cmd_route_watch <sleep|wake>: one watcher run. The per-VM work goes through
+# route_watch_busy: whether any HomeField VM on this Mac runs a job, for the
+# agent, which keeps the Mac awake while one does (#371). Prints yes for each VM
+# that does; when none does, no, or unknown when some VM, or Lima, could not be
+# asked. The VMs are asked at the same time and a yes is printed as it comes, so
+# one that hangs cannot hide another's job: the agent ends the run after its
+# budget and reads what was printed. Every Running VM counts, whatever its
+# auto_route: idle sleep takes them all down. Only reads: no run marker, no
+# record, and a VM stopped since it was listed is not started by the question.
+route_watch_busy() {
+  local list name status pid rc answer=no pids=""
+  list="$(vm_instances)" || { echo unknown; return 0; }
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    INSTANCE="$name"
+    status="$(vm_status)" || { answer=unknown; continue; }
+    [ "$status" = Running ] || continue
+    (
+      rc=0
+      GUEST_NO_START=1 job_running || rc=$?
+      [ "$rc" != 0 ] || echo yes
+      exit "$rc"
+    ) </dev/null &
+    pids="$pids $!"
+  done <<<"$list"
+  for pid in $pids; do
+    rc=0
+    wait "$pid" || rc=$?
+    case "$rc" in
+      0) answer=yes ;;
+      1) ;;
+      *) [ "$answer" = yes ] || answer=unknown ;;
+    esac
+  done
+  [ "$answer" = yes ] || echo "$answer"
+}
+
+# cmd_route_watch <sleep|wake|busy>: one watcher run (busy: see route_watch_busy). The per-VM work goes through
 # vm_dispatch, so every VM is its own process (one VM's failure cannot stop
 # the next) and the summary records the run as a whole. The sleep side's
 # pre-pass runs once, here, in the parent; the per-VM children inherit
@@ -829,7 +865,8 @@ cmd_route_watch() {
   local mode="${1:-}"
   case "$mode" in
     sleep | wake) ;;
-    *) die "route-watch: say what happened: bin/homefield route-watch <sleep|wake> (sleep: the Mac is about to sleep; wake: it woke up or logged in)" ;;
+    busy) route_watch_busy; return 0 ;;
+    *) die "route-watch: say what happened: bin/homefield route-watch <sleep|wake|busy> (sleep: the Mac is about to sleep; wake: it woke up or logged in; busy: does a VM run a job?)" ;;
   esac
   if [ $# -gt 1 ]; then
     die "route-watch: unknown option $2 (see bin/homefield help)"
