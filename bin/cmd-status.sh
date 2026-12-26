@@ -2,9 +2,8 @@
 # The status, start and stop commands, and the runner report they share.
 
 # runner_report_collect, then runner_report_human <verbose>: the runner half of a
-# status/start report — the
-# registration, GitHub's listing, the service — the ~40 lines the two reports
-# share. "verbose" is start's form of the GitHub line (it names the status and
+# status/start report — the registration, GitHub's listing, the service — the
+# ~40 lines the two reports share. "verbose" is start's form of the GitHub line (it names the status and
 # points at the runners page when the runner is listed but not online).
 # Leaves the answers in RR_NAME/RR_URL/RR_ID/RR_REMOVED/RR_UNKNOWN/RR_NOTREG/
 # RR_SVC/RR_ON for the caller: status ends on a removed runner, start computes
@@ -551,8 +550,10 @@ cmd_status() {
 # START_ONLINE_WAIT seconds are over (#384). Leaves the last answer in RR_ON and
 # RUNNER_GH_STATUS, where runner_report_collect put the first. Not for a start the
 # demand scaler makes: it waits by its own settings afterwards
-# (wake_runner_ready). Both values can be overridden by the environment, for the
-# tests.
+# (wake_runner_ready). Returns 1 when an ephemeral runner that GitHub listed is
+# gone: it took its one job meanwhile, which is not the 14-day removal
+# runner_report_human would name. Both values can be overridden by the
+# environment, for the tests.
 START_ONLINE_WAIT=${START_ONLINE_WAIT:-60}
 START_ONLINE_INTERVAL=${START_ONLINE_INTERVAL:-5}
 start_wait_online() {
@@ -567,7 +568,11 @@ start_wait_online() {
     RR_ON=0
     runner_on_github "$RR_URL" "$RR_ID" || RR_ON=$?
     if [ "$RR_ON" = 0 ] && [ "$RUNNER_GH_STATUS" = online ]; then return 0; fi
-    if [ "$RR_ON" = 1 ]; then RR_REMOVED=1; return 0; fi
+    if [ "$RR_ON" = 1 ]; then
+      [ "$(state_get ephemeral)" != 1 ] || return 1
+      RR_REMOVED=1
+      return 0
+    fi
   done
 }
 
@@ -593,7 +598,12 @@ start_single() {
   # The guest answers only now; a VM that could not be asked is reported as
   # unknown, never read as "not registered" (#80).
   runner_report_collect
-  [ "$booted" = 0 ] || start_wait_online
+  if [ "$booted" = 1 ] && ! start_wait_online; then
+    echo "runner: ${RR_NAME} took a job right after the boot, and GitHub removed it, as it does with an ephemeral runner after one job"
+    echo "taking jobs: no"
+    echo "  It needs a new registration. re-register --watch does that; without it, run: bin/homefield re-register --instance ${INSTANCE}"
+    return 1
+  fi
   runner_report_human verbose
   [ "$RR_ASKFAIL" = 0 ] || return 1
   if [ "$RR_NOTREG" = 1 ]; then

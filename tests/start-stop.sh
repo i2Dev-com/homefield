@@ -171,6 +171,13 @@ hf "${online[@]}" "${late[@]}" SVC_ACTIVE=1 -- start
 record "...nor one whose service is not running" "1/1" "$rc/$(called '/actions/runners?')"
 hf "${online[@]}" "${late[@]}" GH_LATER='' -- start
 record "...a runner GitHub removes meanwhile ends the wait" "1/2/yes" "$rc/$(called '/actions/runners?')/$(has "$out" 'github: NOT listed')"
+st="$work/home/.local/state/homefield"
+mkdir -p "$st"
+echo 'ephemeral=1' >"$st/homefield.state"
+hf "${online[@]}" "${late[@]}" GH_LATER='' -- start
+record "...an ephemeral one that took its job meanwhile: re-register, not reset" "1/yes/no/no" \
+  "$rc/$(has "$out" 'bin/homefield re-register --instance homefield')/$(has "$out" '14 days')/$(has "$out" 'bin/homefield reset')"
+rm -f "$st/homefield.state"
 hf "${online[@]}" "${late[@]}" GH_LATER=fail -- start
 record "...GitHub going away during it: online unproven" "1/yes/no" "$rc/$(has "$out" 'github: not checked')/$(has "$out" 'taking jobs: yes')"
 
