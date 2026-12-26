@@ -396,7 +396,7 @@ vm_status_of() {
   esac
 }
 state_get() {
-  if [ "$1" = "ephemeral" ] && [ "$INSTANCE" = "homefield-2" ]; then
+  if [ "$1" = "ephemeral" ] && [ "$INSTANCE" = "${EPH_VM:-}" ]; then
     echo "1"
   elif [ "$1" = "auto_route" ] && [ "${AUTO_ROUTE:-}" = "1" ]; then
     echo "1"
@@ -1047,7 +1047,6 @@ printf '%s\n' "$(( $(date +%s) + 9999 ))" >"$RECORDS/scale-keepalive"; tick
 record "...a stamp from the future does not hold it off" "1" "$(called '^scale:start')"
 
 # A secondary's stamp is the scale record's; two due VMs start one per attempt.
-# (homefield-2 is ephemeral in this suite's state_get, so homefield-3.)
 fresh; FLEET_LIST="homefield-1 homefield-3"
 dark homefield-1 1; dark homefield-3 3; prim homefield-1 "$(days_ago 7)" 1
 printf 'homefield-3|homefield-ci|github.com|https://github.com/org/repo||%s\n' "$(days_ago 7)" >"$RECORDS/scale"
@@ -1061,8 +1060,10 @@ record "keepalive: a VM that does not start does not cost the next its turn" "no
   "$(nonzero "$rc")/$(is_dark homefield-1)/$(called '^scale:start --instance homefield-3$')/$(is_dark homefield-3)"
 record "...and the started secondary's idle clock is reset" "$(date +%s)" "$(cut -d'|' -f6 "$RECORDS/scale")"
 
+EPH_VM="homefield-2"
 fresh; FLEET_LIST="homefield-2"; dark homefield-2 2; prim homefield-2 "$(days_ago 9)" 2; tick
-record "keepalive: an ephemeral VM is left alone" "0/0/0" "$rc/$(called '^scale:start')/$(called '^on-github')"
+record "keepalive: an ephemeral VM an earlier version stopped is not started; its line goes, and the log says so" "0/0/0/no/yes" \
+  "$rc/$(called '^scale:start')/$(called '^on-github')/$(is_dark homefield-2)/$(has "$out" 'bin/homefield start --instance homefield-2')"
 
 # Scale-to-zero leaves an ephemeral VM up (#377): GitHub removes its runner
 # after a day offline. homefield-2 is the ephemeral one.
@@ -1087,6 +1088,47 @@ printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
 : >"$calls"; tick; JOB2_RC=1
 record "...and wakes on demand while the ephemeral VM is busy" "1/no" \
   "$(called '^scale:start --instance homefield-1$')/$(is_dark homefield-1)"
+
+# An idle ephemeral VM must not hold off the others for good: neither the
+# spare for a busy VM, nor the wake of a dark one, unless its runner is
+# online and serves the queued jobs. homefield-1 is busy, homefield-3 is its
+# stopped spare.
+busy_beside_eph() {
+  fresh; FLEET_LIST="homefield-1 homefield-2 homefield-3"
+  VM1_STATUS="Running" VM2_STATUS="Running" HOMEFIELD_SCALE_ZERO=1
+  JOB_RC=0 JOB2_RC=1 QUEUED_SINCE="$(( $(date +%s) - 1000 ))" RS_URL_2="https://github.com/org/$1"
+  printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
+  printf 'homefield-3|homefield-ci|github.com|https://github.com/org/repo||%s\n' "$(days_ago 1)" >"$RECORDS/scale"
+}
+mkdir -p "$HOME/.lima/homefield-1"
+printf 'cpus: 4\nmemory: 8GiB\n' >"$HOME/.lima/homefield-1/lima.yaml"
+busy_beside_eph other; tick
+record "an idle ephemeral VM for another repository does not hold off a spare" "1" "$(called '^scale:start --instance homefield-3$')"
+busy_beside_eph repo; tick
+record "...one online for the same jobs does" "0" "$(called '^scale:')"
+busy_beside_eph repo; JOB_RC=1 HOMEFIELD_SCALE_IDLE=999999999; tick; unset HOMEFIELD_SCALE_IDLE
+record "...and so does an idle persistent VM" "0" "$(called '^scale:')"
+rm -f "$HOME/.lima/homefield-1/lima.yaml"
+JOB_RC=1
+# wake_beside_eph <runner_on_github's rc> <status>
+wake_beside_eph() {
+  fresh; FLEET_LIST="homefield-1 homefield-2" VM2_STATUS="Running" HOMEFIELD_SCALE_ZERO=1 RS_URL_2="https://github.com/org/repo"
+  dark homefield-1 1; prim homefield-1 "$(days_ago 1)" 1; prim homefield-2 "$(days_ago 1)" 2
+  printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
+  QUEUED_SINCE="$(( $(date +%s) - 1000 ))" EPH_GH_RC="$1" EPH_GH_ST="$2"
+  GH_ROWS='2\tmac-1\tonline\thomefield-ci'
+  # shellcheck disable=SC2329  # stub: the code under test calls it by name
+  out="$(runner_on_github() {
+    RUNNER_GH_STATUS="online"
+    [ "$2" != 2 ] || { RUNNER_GH_STATUS="$EPH_GH_ST"; return "$EPH_GH_RC"; }
+  }; fleet_watch_tick 2>&1)" || :
+  GH_ROWS=""
+  called '^scale:start --instance homefield-1$'
+}
+record "a dark VM wakes past an idle ephemeral one whose runner GitHub removed" "1" "$(wake_beside_eph 1 "")"
+record "...or lists as offline" "1" "$(wake_beside_eph 0 offline)"
+record "...but not when it is online, or GitHub does not answer" "0/0" "$(wake_beside_eph 0 online)/$(wake_beside_eph 2 "")"
+EPH_VM=""
 
 # With demand in the same tick: one start, the demand's.
 fresh; FLEET_LIST="homefield-1 homefield-3"

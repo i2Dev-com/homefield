@@ -1173,7 +1173,9 @@ that way for two weeks can still lose its runners.
 **Ephemeral VMs stay up** (#377) — scale-to-zero never stops an `--ephemeral`
 VM, so it keeps its memory while idle. GitHub removes an ephemeral runner after
 one day offline, and `re-register` only registers a VM it has just cloned from
-the reset base, so a wake could not bring the runner back. Stop one by hand with
+the reset base, so a wake could not bring the runner back. While idle it does
+not hold off a spare or another VM's wake, unless its runner is online and
+serves the jobs that wait. Stop one by hand with
 `bin/homefield stop --instance <name>`; after more than a day down, expect to
 register it again.
 

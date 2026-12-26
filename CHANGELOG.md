@@ -14,9 +14,9 @@ fail, such as a new guard in the routing expression, bumps the minor version
 - Fixed: scale-to-zero (`HOMEFIELD_SCALE_ZERO=1`) no longer stops an
   `--ephemeral` VM (#377). GitHub removes an ephemeral runner after one day
   offline, and the VM could then not register again. Such a VM now stays up and
-  keeps its memory while idle; other VMs still scale to zero. One the scaler
-  stopped before this update stays down: run
-  `bin/homefield start --instance <name>`. If GitHub has removed its runner, run
+  keeps its memory while idle; other VMs still scale to zero, wake, and get
+  spares beside it. One the scaler stopped before this update stays down, and
+  its log says so: run `bin/homefield start --instance <name>`. If GitHub has removed its runner, run
   `bin/homefield re-register --instance <name>` for a VM installed with
   `--reset-vm`; otherwise `reset` it and install it again.
 
