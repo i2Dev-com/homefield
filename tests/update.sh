@@ -64,6 +64,11 @@ case "${1:-}" in
     exit "${STUB_LIMA_LIST_RC:-0}"
     ;;
   shell)
+    case "$*" in *".runner"*)
+      [ "${STUB_JOB_RC:-1}" != 2 ] || exit 1
+      echo "${STUB_REG:-yes}"
+      exit 0 ;;
+    esac
     if [ "${STUB_JOB_RC:-1}" = "0" ]; then
       echo "yes"
     elif [ "${STUB_JOB_RC:-1}" = "1" ]; then
@@ -180,6 +185,7 @@ run_update() {
     STUB_LIMA_LIST="${STUB_LIMA_LIST:-homefield Running}" \
     STUB_LIMA_LIST_RC="${STUB_LIMA_LIST_RC:-0}" \
     STUB_JOB_RC="${STUB_JOB_RC:-1}" \
+    STUB_REG="${STUB_REG:-}" \
     STUB_OLD_DG_RC="${STUB_OLD_DG_RC:-0}" \
     STUB_OLD_UP_RC="${STUB_OLD_UP_RC:-0}" \
     STUB_LAUNCHCTL_LIST_RC="${STUB_LAUNCHCTL_LIST_RC:-0}" \
@@ -576,6 +582,13 @@ record "--auto: a busy VM that is behind is marked, not upgraded" "0/0/v0.5.3 $A
 catch_up_case catch_up_unknown "homefield Running"; STUB_JOB_RC=2; auto
 record "...one that cannot be asked is reported and left alone" "0/0/none/yes" \
   "$rc/$(upgraded homefield)/$(marked homefield)/$(has "$out" 'could not ask VM homefield')"
+
+catch_up_case catch_up_ephemeral "$both"
+echo 'ephemeral=1' >"$CASE_DIR/state/homefield.state"; echo 'ephemeral=1' >"$CASE_DIR/state/second.state"; auto
+record "...an ephemeral one is neither upgraded nor marked" "0/0/none" "$rc/$(upgraded '.*')/$(marked second)"
+catch_up_case catch_up_unregistered "homefield Running"; STUB_REG=no auto
+record "...one without a runner (uninstall --keep-vm) is passed over, and the run succeeds" "0/0/none" \
+  "$rc/$(upgraded homefield)/$(marked homefield)"
 
 catch_up_case catch_up_minor "$both"
 STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.6.0"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'; auto

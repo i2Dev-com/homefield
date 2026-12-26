@@ -31,8 +31,8 @@ runner_service_state() { return 0; }
 guest() { :; }
 # dg <renderer>: diagnose's VM half alone.
 dg() {
-  dg_collect_guest() { :; }
-  dg_reset; dg_collect_vm; DG_WATCHER=off HOMEFIELD_DIAGNOSE_SKIP_PREREQS=1
+  dg_collect_guest() { DG_REG="\${REG:-yes}"; }
+  dg_reset; dg_collect_vm; dg_collect_version; DG_WATCHER=off HOMEFIELD_DIAGNOSE_SKIP_PREREQS=1
   "\$1"
   echo "problems: \${#DG_P_MSG[@]}"
 }
@@ -42,7 +42,7 @@ EOF
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 run() {
-  out="$(env -i HOME="$work" PATH="$PATH" HOMEFIELD_STATE_DIR="$work/state" VM_ST="${VM_ST:-}" \
+  out="$(env -i HOME="$work" PATH="$PATH" HOMEFIELD_STATE_DIR="$work/state" VM_ST="${VM_ST:-}" REG="${REG:-}" \
     bash "$work/harness.sh" "$@" 2>&1 </dev/null)"
   rc=$?
 }
@@ -58,6 +58,8 @@ record "older version" behind "$(behind v0.2.0 $B "v0.1.0 $A")"
 record "same branch, another commit" behind "$(behind main $B "main $A")"
 record "a short commit on either side" same/same "$(behind v0.2.0 $B "v0.2.0 ${B:0:7}")/$(behind v0.2.0 ${B:0:7} "v0.2.0 $B")"
 record "Homebrew (no commit): the ref decides" same/behind "$(behind v0.2.0 "" "v0.2.0 ")/$(behind v0.2.0 "" "v0.1.0 ")"
+record "a Homebrew copy and an install.sh copy of one release" same/same "$(behind v0.2.0 $B "v0.2.0 ")/$(behind v0.2.0 "" "v0.2.0 $B")"
+record "...of two releases" behind/behind "$(behind v0.2.0 $B "v0.1.0 ")/$(behind v0.2.0 "" "v0.1.0 $A")"
 record "no record, or a checkout's" behind/behind "$(behind v0.2.0 $B "")/$(behind v0.2.0 $B checkout)"
 
 behind v0.2.0 $B "v0.1.0 $A" >/dev/null
@@ -72,6 +74,8 @@ run dg dg_render_human
 record "diagnose, a stopped VM: a note beside its one problem" "yes/yes" "$(has "$out" "Note: VM homefield: $note")/$(has "$out" "problems: 1")"
 VM_ST=Running run dg dg_render_human
 record "diagnose, a running VM: a note, and no problem" "yes/yes" "$(has "$out" "Note: VM homefield: $note")/$(has "$out" "problems: 0")"
+VM_ST=Running REG=no run dg dg_render_human
+record "...unless it is not registered: upgrade would refuse it" no "$(has "$out" "bin/homefield upgrade")"
 run dg dg_render_json
 record "diagnose --json" yes "$(has "$out" '"vm_behind": true}')"
 

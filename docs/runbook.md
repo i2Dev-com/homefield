@@ -1338,8 +1338,11 @@ nothing, which is easy to misread as "no containers".
     idle long enough to be stopped, the demand scaler upgrades it first, one VM
     a tick, and stops it on a later tick. Its runner is offline for the few
     minutes the upgrade takes. No VM is started for this.
+  - An `--ephemeral` VM is reported but not caught up: `re-register --watch`
+    would take the upgrade for a finished job. Stop the watch, then upgrade it.
   - A failed catch-up is logged and leaves the tool as it is. The scaler does
-    not repeat it; the next `update --auto` run does. `notify` mode, `off` and
+    not repeat it; the next `update --auto` run does. One cut off because the
+    Mac went to sleep is finished by the scaler's next tick. `notify` mode, `off` and
     `update --schedule remove` drop the marks.
 - **Checking health after an update** (a runner bump, a guest upgrade or a
   reboot): `bin/homefield status` should show the VM running, the service

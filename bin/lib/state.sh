@@ -59,18 +59,25 @@ tool_version_text() {
 
 # vm_version_record: INSTANCE now has this tool's provisioning (#379). Written
 # last by install and upgrade, once everything they provision has it. A checkout
-# is recorded as one, so that an older release's record does not stand.
+# is recorded as one, so that an older release's record does not stand. "base"
+# records it for the reset base instead: a clone has the base's provisioning
+# (vm_version_from_base).
 vm_version_record() {
-  local v
+  local v key=tool_version
+  [ "${1:-}" != base ] || key=base_tool_version
   v="$(tool_version)"
-  state_set tool_version "${v:-checkout}" ||
+  state_set "$key" "${v:-checkout}" ||
     echo "homefield: could not record the version of ${INSTANCE} in $(state_file); status will call it behind" >&2
 }
+
+# vm_version_from_base: INSTANCE was just cloned from its base.
+vm_version_from_base() { state_set tool_version "$(state_get base_tool_version)" || true; }
 
 # vm_version_behind: 0 when INSTANCE was last upgraded with another version than
 # this tool's, or none is recorded (a VM from before the record). VB_VM and
 # VB_TOOL are the two, for the reports. 1 when they match, or when the tool is a
-# checkout, which has no version to compare. One of the commits may be short.
+# checkout, which has no version to compare. One of the commits may be short; when
+# one is missing (Homebrew's), the refs decide.
 VB_VM="" VB_TOOL=""
 vm_version_behind() {
   local vc="" tc=""
@@ -83,6 +90,8 @@ vm_version_behind() {
   if [ -n "$vc" ] && [ -n "$tc" ]; then
     case "$vc" in "$tc"*) return 1 ;; esac
     case "$tc" in "$vc"*) return 1 ;; esac
+  elif [ "${VB_VM%% *}" = "${VB_TOOL%% *}" ]; then
+    return 1
   fi
   return 0
 }
@@ -109,15 +118,16 @@ vm_version_json() {
 # The catch-up mark (#379): `update --auto` in patch mode leaves one for a VM
 # that is behind but stopped or busy, and the demand scaler upgrades that VM
 # before it stops it for being idle. It carries the owner's opt-in, so it goes
-# when auto-update is turned off, and the version it was left for.
+# when auto-update is turned off, and the version it was left for. A second line,
+# "retry", means the scaler has started that upgrade and not finished it.
 catch_up_file() { printf '%s/%s.catch-up' "${HOMEFIELD_STATE_DIR:-$HOME/.local/state/homefield}" "$INSTANCE"; }
 catch_up_mark() {
-  mkdir -p "$(dirname "$(catch_up_file)")" && tool_version >"$(catch_up_file)"
+  mkdir -p "$(dirname "$(catch_up_file)")" && printf '%s\n' "$(tool_version)" >"$(catch_up_file)"
 }
 catch_up_due() {
   local f
   f="$(catch_up_file)"
-  [ -f "$f" ] && [ "$(cat "$f")" = "$(tool_version)" ] && vm_version_behind
+  [ -f "$f" ] && [ "$(head -n 1 "$f")" = "$(tool_version)" ] && vm_version_behind
 }
 catch_up_clear_all() { rm -f "${HOMEFIELD_STATE_DIR:-$HOME/.local/state/homefield}"/*.catch-up; }
 

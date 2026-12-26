@@ -1018,10 +1018,17 @@ STUB_TOOL="v0.2.0 bbb" STUB_BASE_FAIL=1 STUB_BASE_PRESENT=1 uprun cmd_upgrade
 record "upgrade whose base fails: the VM's recorded version stays the old one" "nonzero/v0.1.0 aaa" \
   "$(nonzero "$rc")/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
 STUB_TOOL="v0.2.0 bbb" STUB_BASE_PRESENT=1 uprun cmd_upgrade
-record "...and one that finishes records the new one" "0/v0.2.0 bbb" \
-  "$rc/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
+record "...and one that finishes records the new one, for the base too" "0/v0.2.0 bbb/v0.2.0 bbb" \
+  "$rc/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")/$(sed -n 's/^base_tool_version=//p' "$WORK/state/homefield.state")"
 STUB_BASE_PRESENT=1 uprun cmd_upgrade
 record "...from a checkout, that it was one" "0/checkout" \
+  "$rc/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
+
+# 35d3. a clone has the base's provisioning, so it takes the base's version
+printf 'ephemeral=1\nephemeral_url=https://github.com/acme\nephemeral_name=test-mac-homefield\ntool_version=v0.3.0 ccc\nbase_tool_version=v0.2.0 bbb\n' >"$WORK/state/homefield.state"
+mkbase
+STUB_BASE_PRESENT=1 STUB_JOB_RC=1 hrun cmd_re_register --reset-vm
+record "re-register --reset-vm: the clone is recorded at the base's version" "0/v0.2.0 bbb" \
   "$rc/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
 
 # 35e. --no-reset-vm still turns the reset off without touching a base

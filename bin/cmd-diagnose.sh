@@ -415,11 +415,7 @@ dg_collect_vm() {
     return 0
   fi
   DG_CREATED="yes"
-  # A note, not a problem: update runs diagnose to decide on a rollback (#361).
-  if vm_version_behind; then
-    DG_BEHIND=1
-    dg_warn "VM ${INSTANCE}: $(vm_version_note)"
-  fi
+  if vm_version_behind; then DG_BEHIND=1; fi
   if [ "$DG_VM_STATUS" != "Running" ]; then
     DG_SKIP_WHY="the VM is ${DG_VM_STATUS}, and diagnose never starts it"
     dg_problem vm "VM ${INSTANCE} is ${DG_VM_STATUS}, not Running: the runner takes no jobs" "bin/homefield start --instance ${INSTANCE}"
@@ -427,6 +423,14 @@ dg_collect_vm() {
     return 0
   fi
   dg_collect_guest
+}
+
+# dg_collect_version: the note for a VM behind this tool (#379). Not a problem:
+# update runs diagnose to decide on a rollback (#361). An unregistered VM is not
+# told to upgrade, which refuses it.
+dg_collect_version() {
+  [ "$DG_BEHIND" = 1 ] && [ "$DG_REG" != no ] || return 0
+  dg_warn "VM ${INSTANCE}: $(vm_version_note)"
 }
 
 # dg_collect_dark: whether GitHub still lists the runner of a VM the demand
@@ -878,6 +882,7 @@ diagnose_single() {
   dg_collect_prerequisites
   dg_collect_vm
   dg_collect_state
+  dg_collect_version
   dg_collect_watcher
   dg_collect_sleep
   dg_collect_scaler

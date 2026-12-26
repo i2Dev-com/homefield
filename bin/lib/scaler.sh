@@ -1637,17 +1637,32 @@ scale_catch_up_due() {
   [ -n "$SCALE_CATCH_UP" ] || SCALE_CATCH_UP="$1"
 }
 
-# scale_catch_up <vm>: that upgrade. The mark goes first, so one that fails or
-# is killed is not repeated every tick and does not keep the VM from being
-# stopped; the next `update --auto` marks it again. A VM that took a job since
-# the tick looked keeps its mark.
+# scale_catch_up <vm>: that upgrade. One that fails takes the mark with it, so it
+# is not repeated every tick and does not keep the VM from being stopped; the
+# next `update --auto` marks it again. The agent kills a tick when the Mac goes
+# to sleep, which leaves the runner stopped and the VM half provisioned: the
+# mark then still says "retry", and the next tick finishes the upgrade instead
+# of stopping the VM. That second attempt drops the mark first, so it is the
+# last. The tick may have taken minutes to get here: a VM that was stopped since
+# is not started, and one that took a job keeps its mark.
 scale_catch_up() {
-  local INSTANCE="$1" job=0
-  job_running || job=$?
-  [ "$job" = 1 ] || return 0
-  rm -f "$(catch_up_file)" || return 1
+  local INSTANCE="$1" job=0 reg=0 f
+  f="$(catch_up_file)"
+  [ "$(vm_status_of "$INSTANCE")" = Running ] || return 0
+  GUEST_NO_START=1 registered || reg=$?
+  if [ "$reg" = 1 ]; then rm -f "$f"; return 0; fi
+  GUEST_NO_START=1 job_running || job=$?
+  [ "$job" = 1 ] && [ "$reg" = 0 ] || return 0
+  if grep -qx retry "$f"; then
+    rm -f "$f" || return 1
+  else
+    echo retry >>"$f" || return 1
+  fi
   log "fleet watch: ${INSTANCE} is idle and behind this version of HomeField; upgrading it before it is stopped"
-  if ! scale_exec upgrade --instance "$INSTANCE"; then
+  local rc=0
+  scale_exec upgrade --instance "$INSTANCE" || rc=$?
+  rm -f "$f"
+  if [ "$rc" != 0 ]; then
     echo "homefield: fleet watch: could not upgrade ${INSTANCE} (log above); it stays behind until the next auto-update run" >&2
     return 1
   fi

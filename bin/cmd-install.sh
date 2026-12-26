@@ -1063,6 +1063,7 @@ cmd_install() {
   run_provision "RUNNER_TOKEN=${token}"$'\n' "${env[@]}"
   token=""
   vm_version_record
+  [ "$reset_vm" != 1 ] || vm_version_record base
   state_set job_cleanup "$job_cleanup"
   state_set reset_vm "$reset_vm"
   state_set reset_error ""
@@ -1309,6 +1310,7 @@ upgrade_single() {
       die "upgrade: the base VM ${RESET_BASE} could not be upgraded; the working VM is upgraded, but the next reset would clone the stale base and wipe this upgrade. Retry: bin/homefield upgrade --instance ${INSTANCE} (safe to re-run), or pass --no-reset-vm to drop the reset"
     fi
     INSTANCE="$saved_instance"
+    vm_version_record base
     log "stopping the base VM ${RESET_BASE} (a clone needs it stopped)"
     if ! limactl stop "$RESET_BASE" </dev/null; then
       die "upgrade: the base VM ${RESET_BASE} is upgraded but still running; stop it by hand (limactl stop ${RESET_BASE}) — the next reset's clone needs it stopped"

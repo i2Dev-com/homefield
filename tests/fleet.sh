@@ -1136,7 +1136,9 @@ EPH_VM=""
 # A VM an auto-update skipped is upgraded before it is stopped for being idle
 # (#379): once, by the mark, whatever becomes of it.
 tool_version() { printf 'v0.2.0 bbb'; }
-mark() { printf '%s' "${2:-v0.2.0 bbb}" >"$HOMEFIELD_STATE_DIR/$1.catch-up"; }
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+registered() { return "${REG_RC:-0}"; }
+mark() { printf '%s\n' "${2:-v0.2.0 bbb}" >"$HOMEFIELD_STATE_DIR/$1.catch-up"; }
 marked() { [ -f "$HOMEFIELD_STATE_DIR/$1.catch-up" ] && echo yes || echo no; }
 two_idle() {
   fresh; FLEET_LIST="homefield-1 homefield-2" VM1_STATUS="Running" VM2_STATUS="Running" HOMEFIELD_SCALE_ZERO=1
@@ -1157,6 +1159,29 @@ record "...a failed upgrade fails the tick and leaves no mark, so it is not repe
   "$(nonzero "$rc")/$(has "$out" 'could not upgrade homefield-1')/$(marked homefield-1)"
 : >"$calls"; tick
 record "...and the VM is stopped after it" "0/1" "$(called '^scale:upgrade')/$(called '^scale:stop --instance homefield-1$')"
+# The agent kills a tick when the Mac goes to sleep: nothing after the upgrade
+# runs. The next tick finishes it, once.
+# killed_tick: a tick whose upgrade never comes back.
+killed_tick() {
+  # shellcheck disable=SC2329  # stub: the code under test calls it by name
+  ( scale_exec() { [ "$1" = upgrade ] || return 0; echo "killed:$*" >>"$calls"; exit 137; }; fleet_watch_tick ) >/dev/null 2>&1 || true
+}
+two_idle; mark homefield-1
+killed_tick
+record "...one killed part-way leaves the VM marked" "1/yes" "$(called '^killed:upgrade --instance homefield-1$')/$(marked homefield-1)"
+: >"$calls"; tick
+record "...and the next tick upgrades it again instead of stopping it" "1/0/no" \
+  "$(called '^scale:upgrade --instance homefield-1$')/$(called '^scale:stop --instance homefield-1$')/$(marked homefield-1)"
+two_idle; mark homefield-1; echo retry >>"$HOMEFIELD_STATE_DIR/homefield-1.catch-up"
+killed_tick
+record "...a second kill is the last attempt" "1/no" "$(called '^killed:upgrade --instance homefield-1$')/$(marked homefield-1)"
+two_idle; mark homefield-1
+# shellcheck disable=SC2329  # stub: the code under test calls it by name
+out="$(vm_status_of() { echo Stopped; }; scale_catch_up homefield-1 2>&1)"
+record "...a VM stopped while the tick ran is not started" "0/yes" "$(called '^scale:')/$(marked homefield-1)"
+two_idle; mark homefield-1; REG_RC=1; tick; REG_RC=0
+record "...one without a runner is not upgraded, and loses the mark" "0/0/no" "$rc/$(called '^scale:upgrade')/$(marked homefield-1)"
+rm -f "$HOMEFIELD_STATE_DIR"/*.catch-up
 two_idle; mark homefield-1 'v0.1.0 aaa'; tick
 record "...a mark left for another version is not acted on" "0/1" "$(called '^scale:upgrade')/$(called '^scale:stop --instance homefield-1$')"
 two_idle; mark homefield-1; TOOL_VM='v0.2.0 bbb'; tick; TOOL_VM=""

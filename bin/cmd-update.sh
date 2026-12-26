@@ -463,9 +463,11 @@ update_auto_record() {
 # marked, and the demand scaler upgrades it when it is next up and idle, before
 # it stops it (lib/state.sh, the catch-up mark). Nothing is started, and there
 # is no older tool to roll back to: a failed upgrade is reported, and the next
-# run tries again.
+# run tries again. An ephemeral VM is left to its owner: `re-register --watch`
+# takes the stopped service of an upgrade for a finished job, and may delete the
+# VM under it.
 update_catch_up() {
-  local list="$INSTANCE" vm st job saved="$INSTANCE" rc=0 tries=0 behind=()
+  local list="$INSTANCE" vm st job reg saved="$INSTANCE" rc=0 tries=0 behind=()
   if [ "$EXPLICIT_INSTANCE" != 1 ] && ! list="$(vm_instances)"; then
     log "auto-update: could not list the VMs; not checking whether one is behind"
     return 0
@@ -473,6 +475,7 @@ update_catch_up() {
   while IFS= read -r vm; do
     [ -n "$vm" ] || continue
     INSTANCE="$vm"
+    [ "$(state_get ephemeral)" != 1 ] || continue
     if vm_version_behind; then behind+=("$vm"); fi
   done <<<"$list"
   INSTANCE="$saved"
@@ -496,9 +499,14 @@ update_catch_up() {
   for vm in "${behind[@]}"; do
     INSTANCE="$vm"
     st="$(vm_status)" || st=""
-    job=0
-    if [ "$st" = Running ]; then job_running || job=$?; fi
-    if [ -z "$st" ] || [ "$job" -ge 2 ]; then
+    job=0 reg=0
+    if [ "$st" = Running ]; then
+      GUEST_NO_START=1 registered || reg=$?
+      GUEST_NO_START=1 job_running || job=$?
+    fi
+    # Kept by uninstall --keep-vm: upgrade has nothing to do there.
+    [ "$reg" != 1 ] || continue
+    if [ -z "$st" ] || [ "$job" -ge 2 ] || [ "$reg" -ge 2 ]; then
       echo "homefield: auto-update: could not ask VM ${vm} whether it is idle; it stays behind for now" >&2
     elif [ "$st" != Running ] || [ "$job" = 0 ]; then
       if catch_up_mark; then

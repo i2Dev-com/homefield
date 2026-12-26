@@ -17,7 +17,7 @@ fail, such as a new guard in the routing expression, bumps the minor version
   `HOMEFIELD_AUTO_UPDATE=patch`, `update --auto` now upgrades such a VM once it
   is up and idle, and the demand scaler does so before it stops one for being
   idle. The VM's runner is offline for the few minutes that takes, and no VM is
-  started for it. A VM last upgraded with v0.6.2 or older counts as behind,
+  started for it; an `--ephemeral` VM is only reported. A VM last upgraded with v0.6.2 or older counts as behind,
   because those versions kept no record.
 - Fixed: scale-to-zero (`HOMEFIELD_SCALE_ZERO=1`) no longer stops an
   `--ephemeral` VM (#377). GitHub removes an ephemeral runner after one day
