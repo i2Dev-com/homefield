@@ -1057,7 +1057,8 @@ agent's plist (set it when you run `install`/`upgrade --auto-route`, the
 way the other `HOMEFIELD_SCALE_*` reach the agent; later runs keep it, and
 `HOMEFIELD_SCALE_ZERO= homefield upgrade --instance <name> --auto-route`,
 for a VM that already has the fallback on, turns it back off) — lets the tick stop
-the fleet's own VMs (the ones it did not create) after the same idle
+the fleet's own VMs (the ones it did not create, `--ephemeral` ones
+excepted) after the same idle
 cooldown the secondaries use, through the real `stop`: the automatic
 fallback flips the VM's routed repositories to hosted first, so the dark
 Mac's jobs still run. A VM without the automatic fallback stops too —
@@ -1167,8 +1168,16 @@ until it runs again.
 GitHub is asked first. If it no longer lists the runner, the VM is not
 started, and the tick's log, `status` and `diagnose` say so with the commands
 that register it again. A Mac that is asleep or off runs no ticks, so one left
-that way for two weeks can still lose its runners. Ephemeral runners are not
-covered: GitHub removes those after one day.
+that way for two weeks can still lose its runners.
+
+**Ephemeral VMs stay up** (#377) — scale-to-zero never stops an `--ephemeral`
+VM, so it keeps its memory while idle. GitHub removes an ephemeral runner after
+one day offline, and `re-register` only registers a VM it has just cloned from
+the reset base, so a wake could not bring the runner back. While idle it does
+not hold off a spare or another VM's wake, unless its runner is online and
+serves the jobs that wait. Stop one by hand with
+`bin/homefield stop --instance <name>`; after more than a day down, expect to
+register it again.
 
 ### The webhook receiver, opt-in (#309)
 

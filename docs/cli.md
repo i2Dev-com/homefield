@@ -79,7 +79,7 @@ agents that drive the tool without a human in the loop. The guides:
 | `HOMEFIELD_SCALE_WAIT` | Seconds a queued job must have waited before the scaler boots a spare VM (default 300) |
 | `HOMEFIELD_SCALE_IDLE` | Seconds a secondary must have had no job before the scaler stops it again (default 900) |
 | `HOMEFIELD_SCALE_MAX` | Fleet-size cap: the most HomeField VMs on the Mac the scaler will create for (default 4) |
-| `HOMEFIELD_SCALE_ZERO` | Set `1` to let the scaler stop the fleet's own idle VMs after the cooldown (scale to zero) and wake them on demand, or after 6 days so GitHub keeps their runners; off by default (see the runbook, "Scale to zero, and wake on demand") |
+| `HOMEFIELD_SCALE_ZERO` | Set `1` to let the scaler stop the fleet's own idle VMs after the cooldown (scale to zero) and wake them on demand, or after 6 days so GitHub keeps their runners; never stops an `--ephemeral` VM; off by default (see the runbook, "Scale to zero, and wake on demand") |
 | `HOMEFIELD_SCALE_TICK_BUDGET` | Seconds one `fleet watch` tick may take before the agent kills it (default 1800) |
 | `HOMEFIELD_WEBHOOK_PORT` | The webhook receiver's listen port (default 8787); baked into the agent's plist by `webhook setup` |
 | `HOMEFIELD_WEBHOOK_ACTIONS` | `workflow_job` actions that ring the scaler, comma-separated (default `queued,completed`) |

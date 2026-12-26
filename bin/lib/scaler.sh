@@ -1202,6 +1202,61 @@ scale_grow() {
   return 0
 }
 
+# scale_served <label> <repo> <host>: 0 when an idle Running VM already serves
+# this queued demand, which then needs no new capacity: the run is waiting on
+# workflow dependencies no runner can help, or on a runner the idle cooldown
+# is about to retire, and a VM started for the same scope would idle out
+# behind the same wait. The identities come from the records the tick
+# maintains while the VMs run — the primaries' for the fleet's own VMs, the
+# scale record for the secondaries — matched the way scale_wake matches a dark
+# line; only an idle VM counts, because a busy one is the capacity gap. An
+# org-scoped registration needs its recorded runner id for the group check, so
+# a secondary whose scale record carries no id never counts as serving. An
+# ephemeral VM stays up with no cooldown to retire it (#377), and GitHub may
+# have removed its runner while the Mac was off, so it counts only while its
+# runner is online; GitHub not answering starts nothing.
+scale_served() {
+  local label="$1" repo="$2" host="$3" k m rurl rlabel rid serves grc
+  for ((k = 0; k < ${#FLEET_NAME[@]}; k++)); do
+    [ "${FLEET_STATUS[k]}" = Running ] || continue
+    [ "${FLEET_JOB[k]}" = no ] || continue
+    rurl=""; rlabel=""; rid=""
+    for ((m = 0; m < ${#PRIM_NAME[@]}; m++)); do
+      [ "${PRIM_NAME[m]}" = "${FLEET_NAME[k]}" ] || continue
+      rurl="${PRIM_URL[m]}"
+      rlabel="${PRIM_LABEL[m]}"
+      rid="${PRIM_ID[m]}"
+      break
+    done
+    if [ -z "$rurl" ]; then
+      for ((m = 0; m < ${#SCALE_NAME[@]}; m++)); do
+        [ "${SCALE_NAME[m]}" = "${FLEET_NAME[k]}" ] || continue
+        rurl="${SCALE_URL[m]}"
+        rlabel="${SCALE_LABEL[m]}"
+        break
+      done
+    fi
+    [ -n "$rurl" ] && [ -n "$rlabel" ] || continue
+    [ "$(lower "$rlabel")" = "$(lower "$label")" ] || continue
+    [ "$(github_host "$rurl")" = "$host" ] || continue
+    in_scope "$repo" "$(scope_owner "$rurl")" || continue
+    if [ "${FLEET_EPH[k]}" = 1 ]; then
+      grc=0
+      runner_on_github "$rurl" "$rid" || grc=$?
+      [ "$grc" != 1 ] || continue
+      [ "$grc" != 0 ] || [ "$RUNNER_GH_STATUS" = online ] || continue
+    fi
+    if [[ "$rurl" =~ ^https://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+      [ -n "$rid" ] || continue
+      serves=0
+      runner_serves_repo "$(scope_owner "$rurl")" "$rid" "$repo" "$host" || serves=$?
+      [ "$serves" = 0 ] || continue
+    fi
+    return 0
+  done
+  return 1
+}
+
 # ── The scale-from-zero side (#305) ─────────────────────────────────────────
 # scale_wake: a VM the scaler itself stopped is down, and demand wants it
 # back. The dark record says which VMs those are; a VM the user stopped by
@@ -1226,8 +1281,8 @@ scale_grow() {
 # too: a VM another scope woke must not strand this one's dark line, so
 # the tick calls it whenever the grow side added nothing this tick.
 scale_wake() {
-  local now label repo host since idle i j k m idx pname pidx wait_max rc=0
-  local rurl rlabel rid served serves wrc
+  local now label repo host since idle i j idx pname pidx wait_max rc=0
+  local serves wrc
   scale_dark_read
   if [ "${#DARK_NAME[@]}" -eq 0 ]; then
     log "fleet watch: no VM the scaler stopped is dark; nothing wakes on demand"
@@ -1287,59 +1342,11 @@ scale_wake() {
   for ((i = 0; i < ${#WAKE_LABEL[@]}; i++)); do
     idle=$((now - WAKE_SINCE[i]))
     [ "${WAKE_URGENT[i]}" = 1 ] || [ "$idle" -ge "$wait_max" ] || continue
-    # A queued demand an idle Running VM already serves needs no new
-    # capacity: the run is waiting on workflow dependencies no runner
-    # can help, or on a runner the idle cooldown is about to retire,
-    # and a dark VM started for the same scope would idle out behind
-    # the same wait. The identities come from the records the tick
-    # maintains while the VMs run — the primaries' for the fleet's own
-    # VMs, the scale record for the secondaries — matched the way the
-    # dark side matches below; only an idle VM counts, because a busy
-    # one is the capacity gap this pass exists for. An org-scoped
-    # registration needs its recorded runner id for the group check,
-    # the same rule the dark side applies, so a secondary whose scale
-    # record carries no id never counts as serving. The hosted source
-    # keeps waking: its runs are on hosted now, and the restore that
-    # brings the routing back rides on a start.
-    if [ "${WAKE_URGENT[i]}" = 0 ]; then
-      served=0
-      for ((k = 0; k < ${#FLEET_NAME[@]}; k++)); do
-        [ "${FLEET_STATUS[k]}" = Running ] || continue
-        [ "${FLEET_JOB[k]}" = no ] || continue
-        rurl=""; rlabel=""; rid=""
-        for ((m = 0; m < ${#PRIM_NAME[@]}; m++)); do
-          [ "${PRIM_NAME[m]}" = "${FLEET_NAME[k]}" ] || continue
-          rurl="${PRIM_URL[m]}"
-          rlabel="${PRIM_LABEL[m]}"
-          rid="${PRIM_ID[m]}"
-          break
-        done
-        if [ -z "$rurl" ]; then
-          for ((m = 0; m < ${#SCALE_NAME[@]}; m++)); do
-            [ "${SCALE_NAME[m]}" = "${FLEET_NAME[k]}" ] || continue
-            rurl="${SCALE_URL[m]}"
-            rlabel="${SCALE_LABEL[m]}"
-            break
-          done
-        fi
-        [ -n "$rurl" ] && [ -n "$rlabel" ] || continue
-        [ "$(lower "$rlabel")" = "$(lower "${WAKE_LABEL[i]}")" ] || continue
-        [ "$(github_host "$rurl")" = "${WAKE_HOST[i]}" ] || continue
-        in_scope "${WAKE_REPO[i]}" "$(scope_owner "$rurl")" || continue
-        if [[ "$rurl" =~ ^https://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-          [ -n "$rid" ] || continue
-          serves=0
-          runner_serves_repo "$(scope_owner "$rurl")" "$rid" \
-            "${WAKE_REPO[i]}" "${WAKE_HOST[i]}" || serves=$?
-          [ "$serves" = 0 ] || continue
-        fi
-        served=1
-        break
-      done
-      if [ "$served" = 1 ]; then
-        log "fleet watch: an idle runner on this Mac already serves ${WAKE_REPO[i]} (${WAKE_LABEL[i]}); not waking a dark VM for it"
-        continue
-      fi
+    # The hosted source keeps waking whoever is idle: its runs are on hosted
+    # now, and the restore that brings the routing back rides on a start.
+    if [ "${WAKE_URGENT[i]}" = 0 ] && scale_served "${WAKE_LABEL[i]}" "${WAKE_REPO[i]}" "${WAKE_HOST[i]}"; then
+      log "fleet watch: an idle runner on this Mac already serves ${WAKE_REPO[i]} (${WAKE_LABEL[i]}); not waking a dark VM for it"
+      continue
     fi
     pidx=-1
     for ((j = 0; j < ${#DARK_NAME[@]}; j++)); do
@@ -1629,7 +1636,7 @@ scale_tick_lock_release() { lock_release "$(route_watcher_dir)/scale.lock"; }
 fleet_watch_tick() {
   SCALE_ACTION="none"
   SCALE_STARTED=0
-  local rc=0 now list name st jrc saw_running=0 saw_unknown=0 all_busy=1 unaskable=0 i idx idle j recorded zero_on added write_ok
+  local rc=0 now list name st jrc saw_running=0 saw_unknown=0 all_busy=1 saw_busy=0 unaskable=0 i idx idle j recorded zero_on added write_ok
   if route_watcher_is_running; then
     log "fleet watch: the sleep/wake watcher is running; standing down until it is done"
     SCALE_ACTION="yielded to the watcher"
@@ -1683,6 +1690,7 @@ fleet_watch_tick() {
   FLEET_NAME=()
   FLEET_STATUS=()
   FLEET_JOB=()
+  FLEET_EPH=()
   local saved_instance="$INSTANCE"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -1692,6 +1700,8 @@ fleet_watch_tick() {
     idx=$((${#FLEET_NAME[@]} - 1))
     FLEET_STATUS+=("${st:-unknown}")
     FLEET_JOB+=("-")
+    INSTANCE="$name"
+    FLEET_EPH+=("$(state_get ephemeral)")
     if [ -n "$st" ]; then
       [ "$st" = Running ] || continue
     else
@@ -1699,12 +1709,17 @@ fleet_watch_tick() {
       continue
     fi
     saw_running=1
-    INSTANCE="$name"
     jrc=0
     job_running || jrc=$?
     case "$jrc" in
-      0) FLEET_JOB[idx]=yes ;;
-      1) FLEET_JOB[idx]=no; all_busy=0 ;;
+      0) FLEET_JOB[idx]=yes; saw_busy=1 ;;
+      1)
+        FLEET_JOB[idx]=no
+        # Scale-to-zero stops an idle VM, which ends its say here, but never
+        # an ephemeral one (#377): counted, it would hold off the spare for a
+        # busy VM for good. The demand side asks scale_served about it.
+        [ "$zero_on" = 1 ] && [ "${FLEET_EPH[idx]}" = 1 ] || all_busy=0
+        ;;
       *)
         FLEET_JOB[idx]=unknown
         unaskable=1
@@ -1784,6 +1799,12 @@ fleet_watch_tick() {
       idx="$(fleet_index "${DARK_NAME[i]}")"
       if [ "$idx" = -1 ]; then
         log "fleet watch: dark VM ${DARK_NAME[i]} is gone from the Mac; dropping it from the dark record"
+        continue
+      fi
+      # Written before #377: GitHub has likely removed its runner, and a wake
+      # for it would come before, and end the pass for, a VM that can serve.
+      if [ "${FLEET_EPH[idx]}" = 1 ]; then
+        echo "homefield: fleet watch: ${DARK_NAME[i]} is ephemeral and an earlier version stopped it for being idle; it will not be woken. Start it: bin/homefield start --instance ${DARK_NAME[i]}" >&2
         continue
       fi
       dkeep_name+=("${DARK_NAME[i]}")
@@ -1961,6 +1982,9 @@ fleet_watch_tick() {
   # by hand never gets a line and never wakes; nor does one whose stop the
   # tick could not prove, nor one whose wake identity the record lacks —
   # a line the wake side cannot match is a stranded VM, not a wake.
+  # An ephemeral VM is never stopped (#377): GitHub removes its runner after
+  # one day offline, and re-register puts no token into a VM that was
+  # registered before, so a wake could not bring the runner back.
   if [ "$zero_on" = 1 ]; then
     local pbusy="" st_now="" pidx=-1
     for ((i = 0; i < ${#FLEET_NAME[@]}; i++)); do
@@ -1970,6 +1994,7 @@ fleet_watch_tick() {
         [ "${SCALE_NAME[j]}" = "${FLEET_NAME[i]}" ] && recorded=1 && break
       done
       [ "$recorded" = 0 ] || continue
+      [ "${FLEET_EPH[i]}" != 1 ] || continue
       case "${FLEET_JOB[i]}" in
         no) ;;
         yes) continue ;;
@@ -2113,7 +2138,7 @@ fleet_watch_tick() {
   elif [ "$unaskable" = 1 ]; then
     echo "homefield: fleet watch: could not ask whether a job is running on every VM; not scaling (fail safe)" >&2
     rc=1
-  elif [ "$all_busy" = 1 ]; then
+  elif [ "$all_busy" = 1 ] && [ "$saw_busy" = 1 ]; then
     local wait_max="${HOMEFIELD_SCALE_WAIT:-300}"
     case "$wait_max" in
       '' | *[!0-9]*) wait_max=300 ;;
@@ -2121,7 +2146,8 @@ fleet_watch_tick() {
     if scale_demand; then
       for ((i = 0; i < ${#SCALE_DEMAND_LABEL[@]}; i++)); do
         idle=$((now - SCALE_DEMAND_SINCE[i]))
-        if [ "$idle" -ge "$wait_max" ]; then
+        if [ "$idle" -ge "$wait_max" ] &&
+          ! scale_served "${SCALE_DEMAND_LABEL[i]}" "${SCALE_DEMAND_REPO[i]}" "${SCALE_DEMAND_HOST[i]}"; then
           # One VM per tick — but only one that actually added capacity: an
           # entry the scaler cannot serve (a label served on another Mac, a
           # primary with hooks it cannot copy) must not win every tick and
