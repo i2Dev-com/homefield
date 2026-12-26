@@ -1114,7 +1114,7 @@ cmd_install() {
     state_set reset_vm 0
     state_set reset_error ""
   fi
-  [ "$autostart" = 1 ] && enable_autostart
+  if [ "$autostart" = 1 ]; then enable_autostart || true; fi
   # Left by an earlier VM of this name; this install's choice stands.
   if [ -n "$(state_get autostart_restore)" ]; then state_set autostart_restore ""; fi
   # The name and id the runner registered under, read back from its config.

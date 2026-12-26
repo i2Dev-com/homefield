@@ -45,14 +45,15 @@ case "${1:-}" in
     [ -n "${STUB_EXTRA_ROWS:-}" ] && printf '%b\n' "$STUB_EXTRA_ROWS"
     exit 0
     ;;
+  start-at-login) exit "${STUB_AUTOSTART_FAIL:-0}" ;; # Lima 1.x's name for it
   autostart)
     # Lima's login entry: enable writes the plist, delete below removes it.
     echo "limactl:$*" >>"$CALLS"
-    [ "${STUB_AUTOSTART_FAIL:-0}" = "0" ] || exit 1
     mkdir -p "$HOME/Library/LaunchAgents"
     printf '<key>WorkingDirectory</key>\n<string>%s</string>\n' "$HOME/.lima/$3" \
       >"$HOME/Library/LaunchAgents/io.lima-vm.autostart.$3.plist"
-    exit 0
+    # launchctl enable, the step that can fail, comes after the plist.
+    exit "${STUB_AUTOSTART_FAIL:-0}"
     ;;
   stop|delete|clone|start)
     echo "limactl:$*" >>"$CALLS"
@@ -1077,13 +1078,13 @@ STUB_VM_GONE=1 STUB_BASE_PRESENT=1 hrun cmd_re_register
 record "...and the recovery clone gets it" "0/yes/" "$rc/$(login)"
 reset_state; login_entry
 STUB_AUTOSTART_FAIL=1 STUB_BASE_PRESENT=1 hrun cmd_re_register
-record "an enable that fails: said, still pending, and the runner is registered" "0/no/1/yes/yes" \
+record "an enable that fails: said, still pending, and the runner is registered" "0/yes/1/yes/yes" \
   "$rc/$(login)/$(has "$out" "started at login before the reset")/$(has "$(cat "$CALLS")" "cmd=re-register")"
 STUB_BASE_PRESENT=1 hrun cmd_re_register
 record "...and the next reset restores it" "0/yes/" "$rc/$(login)"
 reset_state; login_entry
 STUB_DELETE_FAIL=1 STUB_BASE_PRESENT=1 hrun cmd_re_register
-record "a delete that fails leaves the entry alone" "nonzero/yes" "$(nonzero "$rc")/$([ -f "$entry" ] && echo yes || echo no)"
+record "a delete that fails leaves the entry alone, and nothing to restore" "nonzero/yes/" "$(nonzero "$rc")/$(login)"
 # launchd still has the job (it never unloads): the delete would race it (#370)
 cat >"$STUBS/launchctl" <<'EOF'
 #!/bin/sh
@@ -1096,6 +1097,13 @@ STUB_BASE_PRESENT=1 hrun eval 'UNLOAD_WAIT=0; cmd_re_register'
 record "a launchd job that will not unload: the VM is not deleted" "nonzero/yes/0" \
   "$(nonzero "$rc")/$(has "$out" "would restart it during the delete")/$(grep -c 'limactl:delete' "$CALLS")"
 rm -f "$STUBS/launchctl"
+# That start fails while the job is loaded, so the VM is left stopped; the watch
+# must not wait for someone to start it.
+STUB_VM_STOPPED=1 STUB_BASE_PRESENT=1 hrun cmd_re_register --watch --interval 0 --max-cycles 1
+record "...and the watch finishes that reset once the job is gone" "0/1/yes/yes/" \
+  "$rc/$(grep -c 'limactl:delete' "$CALLS")/$(has "$(cat "$CALLS")" "cmd=re-register")/$(login)"
+STUB_VM_STOPPED=1 STUB_BASE_PRESENT=1 hrun cmd_re_register --watch --interval 0 --max-cycles 1
+record "...while a VM stopped by hand stays stopped" "0/0" "$rc/$(grep -c . "$CALLS")"
 rm -f "$entry" "$WORK/state/homefield.state"
 printf 'autostart_restore=1\n' >"$WORK/state/homefield.state"
 hrun cmd_install --url https://github.com/acme --org --ephemeral --no-autostart

@@ -38,13 +38,17 @@ autostart_remember() {
 }
 autostart_restore() {
   [ "$(state_get autostart_restore)" = 1 ] || return 0
-  enable_autostart
-  if lima_autostart_registered "$INSTANCE"; then
+  # Both: Lima writes the entry before the step that can fail.
+  if enable_autostart && lima_autostart_registered "$INSTANCE"; then
     state_set autostart_restore "" || true
   else
     echo "homefield: warning: VM ${INSTANCE} started at login before the reset and does not now; the next reset tries again (or run limactl autostart enable ${INSTANCE})" >&2
   fi
 }
+
+# The reset stopped the VM, and launchd still had its job. A start fails until
+# the job is gone, so the watch loop starts a VM stopped with this error again.
+RESET_ERR_LAUNCHD="launchd still runs the VM; it was not deleted"
 
 # reset_vm_cycle: the reset half of a re-register: stop the VM, delete it, and
 # clone a fresh one from its base (<instance>-base, the unregistered VM install
@@ -82,12 +86,14 @@ reset_vm_cycle() {
   fi
   # A job launchd still has would start the VM again during the delete (#370).
   if ! lima_autostart_unload "$INSTANCE"; then
-    state_set reset_error "launchd still runs the VM; it was not deleted"
+    state_set reset_error "$RESET_ERR_LAUNCHD"
     log "warning: launchd still runs VM ${INSTANCE} and would restart it during the delete; re-registering without the reset"
     return 1
   fi
   autostart_remember
   if ! limactl delete -f "$INSTANCE" </dev/null; then
+    # The entry was not lost, so nothing is left to restore.
+    if lima_autostart_registered "$INSTANCE"; then state_set autostart_restore "" || true; fi
     state_set reset_error "could not delete the VM to reset it"
     log "warning: could not delete VM ${INSTANCE} for the reset; re-registering without it"
     return 1
@@ -373,6 +379,11 @@ cmd_re_register() {
         else
           echo "homefield: warning: ephemeral runner ${INSTANCE} has no VM; run bin/homefield install --ephemeral to bring it back" >&2
         fi
+      elif [ "$st" = "Stopped" ] && [ "$(reset_effective)" = 1 ] &&
+        [ "$(state_get reset_error)" = "$RESET_ERR_LAUNCHD" ]; then
+        log "ephemeral runner ${INSTANCE} was left stopped by a reset that could not finish; trying again"
+        ( re_register_single ) ||
+          echo "homefield: warning: re-register of ${INSTANCE} failed; the next cycle retries" >&2
       elif [ "$st" != "Running" ]; then
         # Stopped (or suspended): the guest cannot be asked whether a job is
         # running — the probe would die — and a re-register has nothing to
