@@ -947,5 +947,6 @@ enable_autostart() {
     log "VM ${INSTANCE} starts at login"
   else
     log "could not enable autostart; see docs/runbook.md, Setup (Autostart)" >&2
+    return 1
   fi
 }

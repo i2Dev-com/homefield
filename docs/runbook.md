@@ -444,7 +444,8 @@ owner, or admin access to it in an organization:
 **Autostart.** The VM does not restart after a reboot unless something starts
 it. Run `limactl autostart enable homefield` (Lima 2.x; 1.x called it
 `start-at-login`). Inside the VM, the runner is a systemd service and starts
-with the guest.
+with the guest. A `--reset-vm` reset keeps the setting, on or off. Up to
+v0.6.2 it was lost at the first reset; run the command once for such a VM.
 
 **Warm-up check.** Both `vm/provision.sh` and `homefield setup` / `install`
 run a bounded warm-up check before the first routed job: Docker daemon

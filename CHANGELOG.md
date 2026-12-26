@@ -11,6 +11,11 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
+- Fixed: an `--ephemeral --reset-vm` VM still starts at login after a reset
+  (#381). The reset deletes the VM, which also removed its login entry, so after
+  a reboot the runner stayed offline. A VM that has already lost it looks the
+  same as one installed with `--no-autostart`, so it is not repaired: run
+  `limactl autostart enable <name>` once, and later resets keep it.
 - Fixed: a VM that was stopped during an update no longer stays on the old
   version unnoticed (#379). `status` and `diagnose` say when a VM is behind this
   Mac's HomeField version, also under `homefield` in `--json`. With

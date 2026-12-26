@@ -16,7 +16,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 STUBS="$TMP/stubs"
 mkdir -p "$STUBS"
-for t in awk bash cat chmod cp cut date dirname git grep head mktemp mv rm mkdir sed sh sleep tr wc; do
+for t in awk bash cat chmod cp cut date dirname git grep head id mktemp mv rm mkdir sed sh sleep tr wc; do
   ln -s "$(command -v "$t")" "$STUBS/$t"
 done
 
@@ -45,11 +45,24 @@ case "${1:-}" in
     [ -n "${STUB_EXTRA_ROWS:-}" ] && printf '%b\n' "$STUB_EXTRA_ROWS"
     exit 0
     ;;
+  start-at-login) exit "${STUB_AUTOSTART_FAIL:-0}" ;; # Lima 1.x's name for it
+  autostart)
+    # Lima's login entry: enable writes the plist, delete below removes it.
+    echo "limactl:$*" >>"$CALLS"
+    mkdir -p "$HOME/Library/LaunchAgents"
+    printf '<key>WorkingDirectory</key>\n<string>%s</string>\n' "$HOME/.lima/$3" \
+      >"$HOME/Library/LaunchAgents/io.lima-vm.autostart.$3.plist"
+    # launchctl enable, the step that can fail, comes after the plist.
+    exit "${STUB_AUTOSTART_FAIL:-0}"
+    ;;
   stop|delete|clone|start)
     echo "limactl:$*" >>"$CALLS"
     case "${1:-}" in
       stop) [ "${STUB_STOP_FAIL:-0}" = "0" ] || exit 1 ;;
-      delete) [ "${STUB_DELETE_FAIL:-0}" = "0" ] || exit 1 ;;
+      delete)
+        [ "${STUB_DELETE_FAIL:-0}" = "0" ] || exit 1
+        rm -f "$HOME/Library/LaunchAgents/io.lima-vm.autostart.$3.plist"
+        ;;
       clone)
         [ "${STUB_CLONE_FAIL:-0}" = "0" ] || exit 1
         # clone --start=false SRC DST: the clone's stored config is the
@@ -88,7 +101,6 @@ HOMEFIELD_SOURCE_ONLY=1
 check_host() { :; }
 verify_isolation() { :; }
 ensure_vm() { :; }
-enable_autostart() { :; }
 cmd_preflight() { return 0; }
 ensure_group() { GROUP_STATE=narrow; GROUP_ID=7; }
 check_name_free() { :; }
@@ -148,6 +160,7 @@ hrun() {
     STUB_STOP_FAIL="${STUB_STOP_FAIL:-0}" \
     STUB_DELETE_FAIL="${STUB_DELETE_FAIL:-0}" \
     STUB_CLONE_FAIL="${STUB_CLONE_FAIL:-0}" \
+    STUB_AUTOSTART_FAIL="${STUB_AUTOSTART_FAIL:-0}" \
     bash "$HARNESS" "$@" 2>&1 </dev/null)"
   rc=$?
 }
@@ -1030,6 +1043,71 @@ mkbase
 STUB_BASE_PRESENT=1 STUB_JOB_RC=1 hrun cmd_re_register --reset-vm
 record "re-register --reset-vm: the clone is recorded at the base's version" "0/v0.2.0 bbb" \
   "$rc/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
+
+# 35d4. start at login survives the reset (#381). login_entry [vm dir]: Lima's
+# plist for the VM; login: whether it is there / whether a restore is pending.
+entry="$WORK/home/Library/LaunchAgents/io.lima-vm.autostart.homefield.plist"
+login_entry() {
+  mkdir -p "${entry%/*}" "$WORK/home/.lima/homefield"
+  printf '<key>WorkingDirectory</key>\n<string>%s</string>\n' "${1:-$WORK/home/.lima/homefield}" >"$entry"
+}
+login() {
+  local e=no
+  [ ! -f "$entry" ] || e=yes
+  printf '%s/%s' "$e" "$(sed -n 's/^autostart_restore=//p' "$WORK/state/homefield.state")"
+}
+reset_state() {
+  printf 'ephemeral=1\nephemeral_url=https://github.com/acme\nephemeral_name=test-mac-homefield\nreset_vm=1\n' >"$WORK/state/homefield.state"
+  mkbase
+  rm -f "$entry"
+}
+reset_state; login_entry
+STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "a reset puts the VM back into start at login" "0/yes//1" "$rc/$(login)/$(grep -c 'limactl:autostart enable homefield$' "$CALLS")"
+reset_state
+STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "...and leaves one that did not start at login out of it" "0/no//0" "$rc/$(login)/$(grep -c 'limactl:autostart' "$CALLS")"
+mkdir -p "$WORK/other-home/homefield"
+reset_state; login_entry "$WORK/other-home/homefield"
+STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "...an entry for another Lima home's VM does not count" "0/0" "$rc/$(grep -c 'limactl:autostart' "$CALLS")"
+reset_state; login_entry
+STUB_CLONE_FAIL=1 STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "a clone that fails after the delete: the restore stays pending" "nonzero/no/1" "$(nonzero "$rc")/$(login)"
+STUB_VM_GONE=1 STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "...and the recovery clone gets it" "0/yes/" "$rc/$(login)"
+reset_state; login_entry
+STUB_AUTOSTART_FAIL=1 STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "an enable that fails: said, still pending, and the runner is registered" "0/yes/1/yes/yes" \
+  "$rc/$(login)/$(has "$out" "started at login before the reset")/$(has "$(cat "$CALLS")" "cmd=re-register")"
+STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "...and the next reset restores it" "0/yes/" "$rc/$(login)"
+reset_state; login_entry
+STUB_DELETE_FAIL=1 STUB_BASE_PRESENT=1 hrun cmd_re_register
+record "a delete that fails leaves the entry alone, and nothing to restore" "nonzero/yes/" "$(nonzero "$rc")/$(login)"
+# launchd still has the job (it never unloads): the delete would race it (#370)
+cat >"$STUBS/launchctl" <<'EOF'
+#!/bin/sh
+[ "$1" = print ] && echo "	working directory = $HOME/.lima/homefield"
+exit 0
+EOF
+chmod +x "$STUBS/launchctl"
+reset_state; login_entry
+STUB_BASE_PRESENT=1 hrun eval 'UNLOAD_WAIT=0; cmd_re_register'
+record "a launchd job that will not unload: the VM is not deleted" "nonzero/yes/0" \
+  "$(nonzero "$rc")/$(has "$out" "would restart it during the delete")/$(grep -c 'limactl:delete' "$CALLS")"
+rm -f "$STUBS/launchctl"
+# That start fails while the job is loaded, so the VM is left stopped; the watch
+# must not wait for someone to start it.
+STUB_VM_STOPPED=1 STUB_BASE_PRESENT=1 hrun cmd_re_register --watch --interval 0 --max-cycles 1
+record "...and the watch finishes that reset once the job is gone" "0/1/yes/yes/" \
+  "$rc/$(grep -c 'limactl:delete' "$CALLS")/$(has "$(cat "$CALLS")" "cmd=re-register")/$(login)"
+STUB_VM_STOPPED=1 STUB_BASE_PRESENT=1 hrun cmd_re_register --watch --interval 0 --max-cycles 1
+record "...while a VM stopped by hand stays stopped" "0/0" "$rc/$(grep -c . "$CALLS")"
+rm -f "$entry" "$WORK/state/homefield.state"
+printf 'autostart_restore=1\n' >"$WORK/state/homefield.state"
+hrun cmd_install --url https://github.com/acme --org --ephemeral --no-autostart
+record "install --no-autostart drops a pending restore" "0/no/" "$rc/$(login)"
 
 # 35e. --no-reset-vm still turns the reset off without touching a base
 rm -rf "$WORK/state"/*

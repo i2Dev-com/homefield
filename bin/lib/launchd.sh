@@ -141,6 +141,15 @@ lima_vm_dir() { printf '%s/%s' "${LIMA_HOME:-$HOME/.lima}" "$1"; }
 lima_autostart_job() { printf 'gui/%s/io.lima-vm.autostart.%s' "$(id -u)" "$1"; }
 lima_autostart_plist() { printf '%s/Library/LaunchAgents/io.lima-vm.autostart.%s.plist' "$HOME" "$1"; }
 
+# lima_autostart_registered <instance>: whether this VM starts at login: Lima's
+# plist is there and is for the VM in this Lima home. Asked while the VM's
+# folder exists, or -ef has nothing to compare.
+lima_autostart_registered() {
+  local plist
+  plist="$(lima_autostart_plist "$1")"
+  [ -f "$plist" ] && [ "$(plist_env "$plist" WorkingDirectory 2>/dev/null)" -ef "$(lima_vm_dir "$1")" ]
+}
+
 # lima_autostart_loaded <instance>: whether launchd has the job Lima runs this VM
 # under when it starts at login. The label has no LIMA_HOME in it, so a job that
 # runs in another folder is another Lima home's VM of the same name: not this one.
