@@ -9,6 +9,17 @@ fail, such as a new guard in the routing expression, bumps the minor version
 (0.1 to 0.2). Compatible changes bump the patch. Merged changes wait on
 `main`, under *Unreleased*, until a release is cut.
 
+## Unreleased
+
+- Fixed: scale-to-zero (`HOMEFIELD_SCALE_ZERO=1`) no longer stops an
+  `--ephemeral` VM (#377). GitHub removes an ephemeral runner after one day
+  offline, and the VM could then not register again. Such a VM now stays up and
+  keeps its memory while idle; other VMs still scale to zero. One the scaler
+  stopped before this update stays down: run
+  `bin/homefield start --instance <name>`. If GitHub has removed its runner, run
+  `bin/homefield re-register --instance <name>` for a VM installed with
+  `--reset-vm`; otherwise `reset` it and install it again.
+
 ## v0.6.2 (2026-12-25)
 
 Bumps the patch from v0.6.1, and it is compatible: no new guard, default or

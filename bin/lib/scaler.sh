@@ -1961,8 +1961,11 @@ fleet_watch_tick() {
   # by hand never gets a line and never wakes; nor does one whose stop the
   # tick could not prove, nor one whose wake identity the record lacks —
   # a line the wake side cannot match is a stranded VM, not a wake.
+  # An ephemeral VM is never stopped (#377): GitHub removes its runner after
+  # one day offline, and re-register puts no token into a VM that was
+  # registered before, so a wake could not bring the runner back.
   if [ "$zero_on" = 1 ]; then
-    local pbusy="" st_now="" pidx=-1
+    local pbusy="" st_now="" pidx=-1 eph=""
     for ((i = 0; i < ${#FLEET_NAME[@]}; i++)); do
       [ "${FLEET_STATUS[i]}" = Running ] || continue
       recorded=0
@@ -1970,6 +1973,10 @@ fleet_watch_tick() {
         [ "${SCALE_NAME[j]}" = "${FLEET_NAME[i]}" ] && recorded=1 && break
       done
       [ "$recorded" = 0 ] || continue
+      INSTANCE="${FLEET_NAME[i]}"
+      eph="$(state_get ephemeral)"
+      INSTANCE="$saved_instance"
+      [ "$eph" != 1 ] || continue
       case "${FLEET_JOB[i]}" in
         no) ;;
         yes) continue ;;

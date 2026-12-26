@@ -1064,6 +1064,30 @@ record "...and the started secondary's idle clock is reset" "$(date +%s)" "$(cut
 fresh; FLEET_LIST="homefield-2"; dark homefield-2 2; prim homefield-2 "$(days_ago 9)" 2; tick
 record "keepalive: an ephemeral VM is left alone" "0/0/0" "$rc/$(called '^scale:start')/$(called '^on-github')"
 
+# Scale-to-zero leaves an ephemeral VM up (#377): GitHub removes its runner
+# after a day offline. homefield-2 is the ephemeral one.
+fresh; FLEET_LIST="homefield-2" VM2_STATUS="Running" HOMEFIELD_SCALE_ZERO=1
+printf 'homefield-2|https://github.com/org/repo|homefield-ci||%s|1|2\n' "$(days_ago 1)" >"$RECORDS/scale-primaries"; tick
+record "scale-to-zero: an idle ephemeral VM is not stopped" "0/0/no" \
+  "$rc/$(called '^scale:stop')/$(is_dark homefield-2)"
+# Between jobs it has no registration to read: no warning, no failed tick.
+fresh; FLEET_LIST="homefield-2" VM2_STATUS="Running" HOMEFIELD_SCALE_ZERO=1 GH_ROWS_FAIL=1
+printf 'homefield-2||||%s|1|\n' "$(days_ago 1)" >"$RECORDS/scale-primaries"; tick; GH_ROWS_FAIL=""
+record "...nor reported for a missing wake identity" "0/0/no" \
+  "$rc/$(called '^scale:stop')/$(has "$out" 'no wake identity')"
+# The rest of the fleet still scales to zero, and still wakes with it up.
+fresh; FLEET_LIST="homefield-2 homefield-1" VM1_STATUS="Running" VM2_STATUS="Running" HOMEFIELD_SCALE_ZERO=1
+for i in 1 2; do
+  printf 'homefield-%s|https://github.com/org/repo|homefield-ci||%s|1|%s\n' "$i" "$(days_ago 1)" "$i"
+done >"$RECORDS/scale-primaries"; tick
+record "...a persistent VM beside it is" "0/1/0/yes/no" \
+  "$rc/$(called '^scale:stop --instance homefield-1$')/$(called '^scale:stop --instance homefield-2$')/$(is_dark homefield-1)/$(is_dark homefield-2)"
+VM1_STATUS="Stopped" JOB2_RC=0 QUEUED_SINCE="$(( $(date +%s) - 1000 ))"
+printf 'homefield-ci org/repo github.com\n' >"$HOMEFIELD_STATE_DIR/routing"
+: >"$calls"; tick; JOB2_RC=1
+record "...and wakes on demand while the ephemeral VM is busy" "1/no" \
+  "$(called '^scale:start --instance homefield-1$')/$(is_dark homefield-1)"
+
 # With demand in the same tick: one start, the demand's.
 fresh; FLEET_LIST="homefield-1 homefield-3"
 dark homefield-1 1; dark homefield-3 3; prim homefield-1 "$(days_ago 1)" 1; prim homefield-3 "$(days_ago 9)" 3
