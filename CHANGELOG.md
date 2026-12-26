@@ -11,6 +11,10 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
+- Fixed: `start` no longer reports `taking jobs: no` for a runner that connects
+  a few seconds after its VM boots (#384). It now waits up to 60 seconds for the
+  runner of a VM it had to boot. On an `--auto-route` VM the early answer also
+  left repositories on hosted runners until the next start.
 - Fixed: an `--ephemeral --reset-vm` VM still starts at login after a reset
   (#381). The reset deletes the VM, which also removed its login entry, so after
   a reboot the runner stayed offline. A VM that has already lost it looks the

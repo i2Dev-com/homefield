@@ -84,6 +84,12 @@ case "$*" in
   *"/actions/runners?"*)
     if [ -n "${GH_SLEEP:-}" ]; then sleep 3; fi
     [ -z "${GH_FAIL:-}" ] || exit 1
+    # GH_LATER from the second ask on: the runner's state changes after a boot.
+    if [ -n "${GH_LATER+x}" ] && [ "$(grep -c '/actions/runners?' "$CALLS")" -gt 1 ]; then
+      [ "$GH_LATER" != fail ] || exit 1
+      printf '%b' "$GH_LATER"
+      exit 0
+    fi
     printf '%b' "${GH_RUNNERS-}"
     ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 99 ;;
@@ -112,6 +118,7 @@ hf() {
   shift
   : >"$calls"
   out="$(env -i HOME="$work/home" PATH="$stubs" CALLS="$calls" HOMEFIELD_GH_TIMEOUT=5 \
+    START_ONLINE_WAIT=2 START_ONLINE_INTERVAL=1 \
     "${envs[@]+"${envs[@]}"}" "$BASH_BIN" "$ROOT/bin/homefield" "$@" 2>"$work/err" </dev/null)"
   rc=$?
   err="$(cat "$work/err")"
@@ -147,6 +154,32 @@ record "...with the upgrade fix and a GitHub online answer that does not stand a
 hf "${online[@]}" LIMA_STATUS=Stopped GH_RUNNERS='42\toffline\tfalse\n' -- start
 record "booted, GitHub lists it offline: exits 1, not taking jobs" "1/yes/yes" \
   "$rc/$(has "$out" 'github: listed (offline)')/$(has "$err+$out" "check https://github.com/organizations/acme/settings/actions/runners")"
+
+record "...after waiting for it, and saying so" "yes/yes" \
+  "$(has "$out" 'waiting for the runner to come online (up to 2 s)')/$([ "$(called '/actions/runners?')" -gt 1 ] && echo yes || echo no)"
+
+late=(GH_RUNNERS='42\toffline\tfalse\n' GH_LATER='42\tonline\tfalse\n')
+hf "${online[@]}" "${late[@]}" -- start --route-local
+record "a runner that connects after the boot (#384): exits 0, and says online once" "0/yes/yes/no" \
+  "$rc/$(has "$out" 'taking jobs: yes')/$(has "$out" 'github: listed (online)')/$(has "$out" 'offline')"
+record "...and the repositories a stop flipped are looked at" "yes" "$(has "$out" 'no repository waiting to be routed back')"
+hf "${online[@]}" "${late[@]}" LIMA_STATUS=Running -- start
+record "...a VM that was already running is not waited for" "1/1" "$rc/$(called '/actions/runners?')"
+hf "${online[@]}" "${late[@]}" HOMEFIELD_SCALE_INSTALL=1 -- start
+record "...nor is one the demand scaler starts: its tick waits" "1/1" "$rc/$(called '/actions/runners?')"
+hf "${online[@]}" "${late[@]}" SVC_ACTIVE=1 -- start
+record "...nor one whose service is not running" "1/1" "$rc/$(called '/actions/runners?')"
+hf "${online[@]}" "${late[@]}" GH_LATER='' -- start
+record "...a runner GitHub removes meanwhile ends the wait" "1/2/yes" "$rc/$(called '/actions/runners?')/$(has "$out" 'github: NOT listed')"
+st="$work/home/.local/state/homefield"
+mkdir -p "$st"
+echo 'ephemeral=1' >"$st/homefield.state"
+hf "${online[@]}" "${late[@]}" GH_LATER='' -- start
+record "...an ephemeral one that took its job meanwhile: re-register, not reset" "1/yes/no/no" \
+  "$rc/$(has "$out" 'bin/homefield re-register --instance homefield')/$(has "$out" '14 days')/$(has "$out" 'bin/homefield reset')"
+rm -f "$st/homefield.state"
+hf "${online[@]}" "${late[@]}" GH_LATER=fail -- start
+record "...GitHub going away during it: online unproven" "1/yes/no" "$rc/$(has "$out" 'github: not checked')/$(has "$out" 'taking jobs: yes')"
 
 hf "${online[@]}" LIMA_STATUS=Stopped GH_RUNNERS='' -- start
 record "booted, GitHub no longer has the runner: exits 1 with how to register it again" "1/yes/yes" \

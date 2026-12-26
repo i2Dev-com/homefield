@@ -68,7 +68,8 @@ updates the VM, `homefield version` says when a newer release exists, and
 `homefield start` boots a stopped VM and then says whether its runner is
 actually taking jobs: registered, its service running and GitHub listing it
 online — booted and online are separate facts, and it exits 1 with the fix
-when they diverge. `homefield stop` stops the VM, so its runner takes no jobs
+when they diverge. A runner needs a moment to connect after a boot, so `start`
+waits up to 60 seconds for it. `homefield stop` stops the VM, so its runner takes no jobs
 until it starts again, but refuses while a job is running, since stopping
 would cancel it.
 
