@@ -25,6 +25,27 @@ reset_effective() {
   fi
 }
 
+# autostart_remember / autostart_restore: `limactl delete` takes the VM out of
+# start at login, and the clone that replaces it is not put back in (#381). The
+# state file keeps autostart_restore=1 from before the delete until the entry is
+# there again, so a clone that failed, or an enable that did, is made good by a
+# later cycle. "Not registered" leaves a set record alone for the same reason.
+# Neither fails the re-register: a runner that is online now matters more.
+autostart_remember() {
+  lima_autostart_registered "$INSTANCE" || return 0
+  state_set autostart_restore 1 ||
+    echo "homefield: warning: could not record that VM ${INSTANCE} starts at login; if it no longer does after the reset, run limactl autostart enable ${INSTANCE}" >&2
+}
+autostart_restore() {
+  [ "$(state_get autostart_restore)" = 1 ] || return 0
+  enable_autostart
+  if lima_autostart_registered "$INSTANCE"; then
+    state_set autostart_restore "" || true
+  else
+    echo "homefield: warning: VM ${INSTANCE} started at login before the reset and does not now; the next reset tries again (or run limactl autostart enable ${INSTANCE})" >&2
+  fi
+}
+
 # reset_vm_cycle: the reset half of a re-register: stop the VM, delete it, and
 # clone a fresh one from its base (<instance>-base, the unregistered VM install
 # --reset-vm left behind; limactl clone refuses a running source, so a base a
@@ -59,6 +80,13 @@ reset_vm_cycle() {
     log "warning: could not stop VM ${INSTANCE} for the reset; re-registering without it"
     return 1
   fi
+  # A job launchd still has would start the VM again during the delete (#370).
+  if ! lima_autostart_unload "$INSTANCE"; then
+    state_set reset_error "launchd still runs the VM; it was not deleted"
+    log "warning: launchd still runs VM ${INSTANCE} and would restart it during the delete; re-registering without the reset"
+    return 1
+  fi
+  autostart_remember
   if ! limactl delete -f "$INSTANCE" </dev/null; then
     state_set reset_error "could not delete the VM to reset it"
     log "warning: could not delete VM ${INSTANCE} for the reset; re-registering without it"
@@ -168,6 +196,9 @@ re_register_single() {
   else
     state_set reset_error ""
   fi
+  # After the start, as install does it: with the entry there, limactl start
+  # goes through launchd, and a launchd problem would keep the runner down.
+  [ "$fresh_vm" != 1 ] || autostart_restore
   verify_isolation
 
   local url="" name="" group="" label=""
