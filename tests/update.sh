@@ -181,6 +181,7 @@ run_update() {
     STUB_LIMA_LIST_RC="${STUB_LIMA_LIST_RC:-0}" \
     STUB_JOB_RC="${STUB_JOB_RC:-1}" \
     STUB_OLD_DG_RC="${STUB_OLD_DG_RC:-0}" \
+    STUB_OLD_UP_RC="${STUB_OLD_UP_RC:-0}" \
     STUB_LAUNCHCTL_LIST_RC="${STUB_LAUNCHCTL_LIST_RC:-0}" \
     bash "$CASE_DIR/tool/bin/homefield" update "$@" 2>&1 </dev/null
 }
@@ -363,7 +364,7 @@ ref_after="$(cat "$CASE_DIR/tool/.homefield-ref")"
 record "--auto patch busy VM: skips with exit 0 and leaves .homefield-ref untouched" "0/yes/yes" "$rc/$(has "$out" "auto-update: skipping; a job is running")/$(has "$ref_after" "ref=v0.5.3")"
 
 # 16. --auto patch mode skips minor bump cleanly without HOMEFIELD_AUTO_UPDATE_MINOR=1
-setup_env auto_minor_skip
+STUB_OLD_UP=1 setup_env auto_minor_skip
 printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
 STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.6.0"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'
 out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=20000 run_update --auto)"; rc=$?
@@ -543,6 +544,58 @@ out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW
 record "auto jitter: a run 1s inside the interval still checks" "0/yes" "$rc/$(has "$out" "update available: v0.5.4")"
 out="$(HOMEFIELD_AUTO_UPDATE=notify HOMEFIELD_UPDATE_INTERVAL=3600 HOMEFIELD_NOW_EPOCH=55000 run_update --auto)"; rc=$?
 record "auto jitter: a run well inside the interval still skips" "0/yes" "$rc/$(has "$out" "checked recently")"
+
+# 27b. --auto catches up the VMs an earlier update skipped (#379): patch mode
+# only, nothing started, and no record of a version means behind.
+# catch_up_case <name> <vm rows>: up to date at v0.5.3, both VMs known to Lima.
+catch_up_case() {
+  STUB_OLD_UP=1 setup_env "$1"
+  mkdir -p "$CASE_DIR/home/.lima/second" "$CASE_DIR/state"
+  cp "$CASE_DIR/home/.lima/homefield/lima.yaml" "$CASE_DIR/home/.lima/second/lima.yaml"
+  printf 'repo=i2Dev-com/homefield\nref=v0.5.3\ncommit=%s\n' "$AAA" >"$CASE_DIR/tool/.homefield-ref"
+  STUB_LIMA_LIST="$2" STUB_JOB_RC=1 STUB_OLD_UP_RC=0
+  STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.5.3"\n  }\n]'
+}
+at() { printf 'tool_version=%s\n' "$2" >"$CASE_DIR/state/$1.state"; }
+auto() { out="$(HOMEFIELD_AUTO_UPDATE="${1:-patch}" HOMEFIELD_NOW_EPOCH="${2:-20000}" run_update --auto)"; rc=$?; }
+upgraded() { grep -c "^OLD_UPGRADE:$1:" "$CALL_LOG" || true; }
+marked() { cat "$CASE_DIR/state/$1.catch-up" 2>/dev/null || echo none; }
+both=$'homefield Running\nsecond Stopped'
+
+catch_up_case catch_up "$both"; auto
+record "--auto up to date: the running VM without a record is upgraded, the stopped one only marked" "0/1/0/v0.5.3 $AAA/none" \
+  "$rc/$(upgraded homefield)/$(upgraded second)/$(marked second)/$(marked homefield)"
+record "...and the scale lock is let go" "no" "$([ -e "$CASE_DIR/state/route-watcher/scale.lock" ] && echo yes || echo no)"
+at homefield "v0.5.3 $AAA"; at second "v0.5.3 ${AAA:0:7}"; rm -f "$CASE_DIR/state/"*.catch-up; : >"$CALL_LOG"; auto patch 90000
+record "...VMs at this version are left alone, a short commit included" "0/0/none" "$rc/$(upgraded '.*')/$(marked second)"
+at homefield "v0.5.2 $BBB"; : >"$CALL_LOG"; auto patch 180000
+record "...one at an older version is upgraded" "0/1" "$rc/$(upgraded homefield)"
+
+catch_up_case catch_up_busy "homefield Running"; STUB_JOB_RC=0; auto
+record "--auto: a busy VM that is behind is marked, not upgraded" "0/0/v0.5.3 $AAA" "$rc/$(upgraded homefield)/$(marked homefield)"
+catch_up_case catch_up_unknown "homefield Running"; STUB_JOB_RC=2; auto
+record "...one that cannot be asked is reported and left alone" "0/0/none/yes" \
+  "$rc/$(upgraded homefield)/$(marked homefield)/$(has "$out" 'could not ask VM homefield')"
+
+catch_up_case catch_up_minor "$both"
+STUB_TAGS_JSON=$'[\n  {\n    "name": "v0.6.0"\n  },\n  {\n    "name": "v0.5.3"\n  }\n]'; auto
+record "--auto with only a minor release out: still catches up" "0/1/v0.5.3 $AAA" "$rc/$(upgraded homefield)/$(marked second)"
+
+catch_up_case catch_up_fail $'homefield Running\nsecond Running'; STUB_OLD_UP_RC=1; auto
+record "--auto: a failed catch-up is reported, the next VM still tried, the tool left alone" "nonzero/1/1/yes/yes" \
+  "$(nonzero "$rc")/$(upgraded homefield)/$(upgraded second)/$(has "$out" 'could not upgrade VM homefield')/$(has "$(cat "$CASE_DIR/tool/.homefield-ref")" 'ref=v0.5.3')"
+
+catch_up_case catch_up_notify "$both"; echo "v0.5.3 $AAA" >"$CASE_DIR/state/second.catch-up"; auto notify
+record "--auto notify: upgrades nothing and drops a mark left by patch mode" "0/0/none" "$rc/$(upgraded '.*')/$(marked second)"
+echo "v0.5.3 $AAA" >"$CASE_DIR/state/second.catch-up"; run_update --schedule remove >/dev/null
+record "--schedule remove: drops it too" "none" "$(marked second)"
+out="$(run_update)"; rc=$?
+record "a manual update that is up to date: upgrades nothing" "0/0/none" "$rc/$(upgraded '.*')/$(marked second)"
+
+catch_up_case catch_up_instance "$both"
+out="$(HOMEFIELD_AUTO_UPDATE=patch HOMEFIELD_NOW_EPOCH=20000 run_update --instance second --auto)"; rc=$?
+record "--auto for one instance: only that VM is looked at" "0/0/v0.5.3 $AAA" "$rc/$(upgraded homefield)/$(marked second)"
+STUB_LIMA_LIST="" STUB_OLD_UP_RC=""
 
 # 28. The watcher's startup wake stands down while an update holds the marker
 # (#330). route-watcher.py is macOS-only (IOKit at import); elsewhere the

@@ -99,7 +99,11 @@ and every idle VM in one step:
   the daemons run the new code instead of the tree they started from.
 - Stopped VMs are never started by `update`: they are skipped (their upgrade
   waits until they run again), so a scale-to-zero dark or manually stopped VM
-  is not woken for a tool update.
+  is not woken for a tool update. `homefield status` and `homefield diagnose`
+  say when a VM is behind this Mac's version. With
+  `HOMEFIELD_AUTO_UPDATE=patch`, `update --auto` upgrades such a VM once it is
+  up and idle ([runbook](docs/runbook.md#maintenance)); otherwise run
+  `homefield upgrade --instance <name>`.
 - For scheduled checks or opt-in auto-updates, `homefield update --schedule install`
   installs a macOS LaunchAgent (`com.homefield.update`, every
   `HOMEFIELD_UPDATE_INTERVAL` seconds, default `21600` = 6h) running

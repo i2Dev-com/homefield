@@ -833,7 +833,12 @@ stop_runner() { :; }
 runner_back() { :; }
 runner_on_github() { return 0; }
 runner_setting() { echo "https://github.com/acme"; echo "41"; echo "test-mac-homefield"; }
-run_provision() { shift; echo "run_provision:$*" >>"$CALLS"; }
+run_provision() {
+  shift
+  echo "run_provision:$*" >>"$CALLS"
+  case "$*" in *PREPARE_ONLY*) return "${STUB_BASE_FAIL:-0}" ;; esac
+}
+tool_version() { printf '%s' "${STUB_TOOL:-}"; }
 # The servers the working VM ends up with.
 runner_dns() { printf '%s' "${STUB_DNS:-}"; }
 "$@"
@@ -848,6 +853,8 @@ uprun() {
     HOMEFIELD_STATE_DIR="$WORK/state" \
     STUB_BASE_PRESENT="${STUB_BASE_PRESENT:-0}" \
     STUB_DNS="${STUB_DNS:-}" \
+    STUB_TOOL="${STUB_TOOL:-}" \
+    STUB_BASE_FAIL="${STUB_BASE_FAIL:-0}" \
     bash "$UP_HARNESS" "$@" 2>&1 </dev/null)"
   rc=$?
 }
@@ -1001,6 +1008,21 @@ printf 'ephemeral=1\nreset_vm=1\n' >"$WORK/state/homefield.state"
 uprun cmd_upgrade
 record "upgrade on a reset VM with no base: refuses, naming the base" "nonzero/yes" \
   "$(nonzero "$rc")/$(has "$out" "no reset base VM homefield-base")"
+
+# 35d2. the HomeField version is recorded last (#379): a base left behind means
+# the VM still counts as behind
+rm -rf "$WORK/state"/*
+printf 'ephemeral=1\nreset_vm=1\ntool_version=v0.1.0 aaa\n' >"$WORK/state/homefield.state"
+mkbase
+STUB_TOOL="v0.2.0 bbb" STUB_BASE_FAIL=1 STUB_BASE_PRESENT=1 uprun cmd_upgrade
+record "upgrade whose base fails: the VM's recorded version stays the old one" "nonzero/v0.1.0 aaa" \
+  "$(nonzero "$rc")/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
+STUB_TOOL="v0.2.0 bbb" STUB_BASE_PRESENT=1 uprun cmd_upgrade
+record "...and one that finishes records the new one" "0/v0.2.0 bbb" \
+  "$rc/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
+STUB_BASE_PRESENT=1 uprun cmd_upgrade
+record "...from a checkout, that it was one" "0/checkout" \
+  "$rc/$(sed -n 's/^tool_version=//p' "$WORK/state/homefield.state")"
 
 # 35e. --no-reset-vm still turns the reset off without touching a base
 rm -rf "$WORK/state"/*

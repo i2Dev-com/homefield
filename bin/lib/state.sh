@@ -35,6 +35,92 @@ state_set() {
   mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
 }
 
+# tool_version: this copy of the tool as "<ref> <commit>", from what install.sh
+# recorded. Homebrew's has no commit, and a git checkout has no record: nothing
+# is printed for it.
+tool_version() {
+  local key value ref="" commit=""
+  [ -f "$ROOT/.homefield-ref" ] || return 0
+  while IFS='=' read -r key value || [ -n "$key" ]; do
+    case "$key" in
+      ref) ref="$value" ;;
+      commit) commit="$value" ;;
+    esac
+  done <"$ROOT/.homefield-ref"
+  [ -z "$ref" ] || printf '%s %s' "$ref" "$commit"
+}
+
+# tool_version_text <"ref commit">: the form the reports print.
+tool_version_text() {
+  local ref="${1%% *}" commit=""
+  case "$1" in *" "*) commit="${1#* }" ;; esac
+  printf '%s%s' "$ref" "${commit:+ (${commit:0:7})}"
+}
+
+# vm_version_record: INSTANCE now has this tool's provisioning (#379). Written
+# last by install and upgrade, once everything they provision has it. A checkout
+# is recorded as one, so that an older release's record does not stand.
+vm_version_record() {
+  local v
+  v="$(tool_version)"
+  state_set tool_version "${v:-checkout}" ||
+    echo "homefield: could not record the version of ${INSTANCE} in $(state_file); status will call it behind" >&2
+}
+
+# vm_version_behind: 0 when INSTANCE was last upgraded with another version than
+# this tool's, or none is recorded (a VM from before the record). VB_VM and
+# VB_TOOL are the two, for the reports. 1 when they match, or when the tool is a
+# checkout, which has no version to compare. One of the commits may be short.
+VB_VM="" VB_TOOL=""
+vm_version_behind() {
+  local vc="" tc=""
+  VB_VM="$(state_get tool_version)"
+  VB_TOOL="$(tool_version)"
+  [ -n "$VB_TOOL" ] || return 1
+  [ "$VB_VM" != "$VB_TOOL" ] || return 1
+  case "$VB_VM" in *" "*) vc="${VB_VM#* }" ;; esac
+  tc="${VB_TOOL#* }"
+  if [ -n "$vc" ] && [ -n "$tc" ]; then
+    case "$vc" in "$tc"*) return 1 ;; esac
+    case "$tc" in "$vc"*) return 1 ;; esac
+  fi
+  return 0
+}
+
+# vm_version_note: the sentence for a VM that vm_version_behind found behind.
+vm_version_note() {
+  local was="there is no record of the HomeField version it was last upgraded with"
+  [ -z "$VB_VM" ] || was="last upgraded with HomeField $(tool_version_text "$VB_VM")"
+  printf '%s, and this Mac has %s: bin/homefield upgrade --instance %s' "$was" "$(tool_version_text "$VB_TOOL")" "$INSTANCE"
+}
+
+# vm_version_json <0|1>: the same for --json, after vm_version_behind; behind is
+# null when the tool has no version to compare.
+vm_version_json() {
+  local vm="" tool="" behind=null
+  [ -z "$VB_VM" ] || vm="$(tool_version_text "$VB_VM")"
+  if [ -n "$VB_TOOL" ]; then
+    tool="$(tool_version_text "$VB_TOOL")"
+    behind="$([ "$1" = 1 ] && echo true || echo false)"
+  fi
+  printf '{"installed": %s, "vm": %s, "vm_behind": %s}' "$(json_nstr "$tool")" "$(json_nstr "$vm")" "$behind"
+}
+
+# The catch-up mark (#379): `update --auto` in patch mode leaves one for a VM
+# that is behind but stopped or busy, and the demand scaler upgrades that VM
+# before it stops it for being idle. It carries the owner's opt-in, so it goes
+# when auto-update is turned off, and the version it was left for.
+catch_up_file() { printf '%s/%s.catch-up' "${HOMEFIELD_STATE_DIR:-$HOME/.local/state/homefield}" "$INSTANCE"; }
+catch_up_mark() {
+  mkdir -p "$(dirname "$(catch_up_file)")" && tool_version >"$(catch_up_file)"
+}
+catch_up_due() {
+  local f
+  f="$(catch_up_file)"
+  [ -f "$f" ] && [ "$(cat "$f")" = "$(tool_version)" ] && vm_version_behind
+}
+catch_up_clear_all() { rm -f "${HOMEFIELD_STATE_DIR:-$HOME/.local/state/homefield}"/*.catch-up; }
+
 # Where install.sh put the tool: the same defaults as install.sh's
 # HOMEFIELD_HOME and pick_bin_dir. install.sh cannot be sourced from here (it
 # runs on load), so the two are kept in step by hand, and tests/reset.sh

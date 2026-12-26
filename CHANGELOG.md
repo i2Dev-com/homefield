@@ -11,6 +11,14 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
+- Fixed: a VM that was stopped during an update no longer stays on the old
+  version unnoticed (#379). `status` and `diagnose` say when a VM is behind this
+  Mac's HomeField version, also under `homefield` in `--json`. With
+  `HOMEFIELD_AUTO_UPDATE=patch`, `update --auto` now upgrades such a VM once it
+  is up and idle, and the demand scaler does so before it stops one for being
+  idle. The VM's runner is offline for the few minutes that takes, and no VM is
+  started for it. A VM last upgraded with v0.6.2 or older counts as behind,
+  because those versions kept no record.
 - Fixed: scale-to-zero (`HOMEFIELD_SCALE_ZERO=1`) no longer stops an
   `--ephemeral` VM (#377). GitHub removes an ephemeral runner after one day
   offline, and the VM could then not register again. Such a VM now stays up and

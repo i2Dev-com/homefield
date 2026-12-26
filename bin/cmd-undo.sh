@@ -611,6 +611,7 @@ reset_vm() {
 reset_state_file() {
   local f
   f="$(state_file)"
+  rm -f "$(catch_up_file)" || true
   if [ -e "$f" ]; then
     if [ "$RG_KEEP" = 1 ]; then
       rep "state file $f: kept, it still records the group"

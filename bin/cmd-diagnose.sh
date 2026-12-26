@@ -32,7 +32,7 @@ DG_GH="" DG_GH_WHY="" DG_GH_STATUS="" DG_GH_BUSY=""
 DG_SVC="" DG_UNIT="" DG_VER="" DG_PKGS_STATE="" DG_PKGS="" DG_NPM="" DG_DNS="" DG_DNS_SERVERS=""
 DG_SCOPE="" DG_GROUP="" DG_GROUP_WHY="" DG_GROUP_NAME="" DG_GROUP_ID=""
 DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
-DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
+DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR="" DG_BEHIND=0
 DG_SCALER="off" DG_SCALER_AT="" DG_SCALER_RESULT="" DG_SCALER_ACTION=""
 DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
 DG_P_CHECK=() DG_P_MSG=() DG_P_FIX=() DG_WARN=() DG_HINT=()
@@ -45,7 +45,7 @@ dg_reset() {
   DG_SVC="skipped" DG_UNIT="" DG_VER="" DG_PKGS_STATE="skipped" DG_PKGS="" DG_NPM="skipped" DG_DNS="skipped" DG_DNS_SERVERS=""
   DG_SCOPE="" DG_GROUP="skipped" DG_GROUP_WHY="" DG_GROUP_NAME="" DG_GROUP_ID=""
   DG_GROUP_VIS="" DG_GROUP_PUB="" DG_REPOS=""
-  DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR=""
+  DG_EPH="" DG_RESET_VM="" DG_RESET_ERR="" DG_EPH_ERR="" DG_BEHIND=0
   DG_SCALER="off" DG_SCALER_AT="" DG_SCALER_RESULT="" DG_SCALER_ACTION=""
   DG_WEBHOOK="" DG_WEBHOOK_AGENT="" DG_WEBHOOK_CONFIG="" DG_WEBHOOK_SECRET="" DG_WEBHOOK_RECEIVER="" DG_WEBHOOK_PORT="" DG_WEBHOOK_URL=""
   DG_P_CHECK=() DG_P_MSG=() DG_P_FIX=() DG_WARN=() DG_HINT=()
@@ -415,6 +415,11 @@ dg_collect_vm() {
     return 0
   fi
   DG_CREATED="yes"
+  # A note, not a problem: update runs diagnose to decide on a rollback (#361).
+  if vm_version_behind; then
+    DG_BEHIND=1
+    dg_warn "VM ${INSTANCE}: $(vm_version_note)"
+  fi
   if [ "$DG_VM_STATUS" != "Running" ]; then
     DG_SKIP_WHY="the VM is ${DG_VM_STATUS}, and diagnose never starts it"
     dg_problem vm "VM ${INSTANCE} is ${DG_VM_STATUS}, not Running: the runner takes no jobs" "bin/homefield start --instance ${INSTANCE}"
@@ -811,6 +816,7 @@ dg_render_json() {
       "$([ "$DG_RESET_VM" = 1 ] && echo true || echo false)" \
       "$(json_nstr "$DG_RESET_ERR")" "$(json_nstr "$DG_EPH_ERR")"
   fi
+  [ "$DG_CREATED" != yes ] || printf '  "homefield": %s,\n' "$(vm_version_json "$DG_BEHIND")"
   if [ "$DG_WATCHER" != off ]; then
     printf '  "route_watcher": {"state": %s, "last_run": %s, "last_mode": %s, "last_result": %s},\n' \
       "$(json_str "$DG_WATCHER")" "$(json_nstr "$DG_WATCHER_RUN_AT")" "$(json_nstr "$DG_WATCHER_MODE")" "$(json_nstr "$DG_WATCHER_RESULT")"

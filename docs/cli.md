@@ -52,7 +52,7 @@ agents that drive the tool without a human in the loop. The guides:
 | `report` | Queue wait, duration and minutes of jobs, local against hosted | `--json`; one API call per run, so allow a few minutes a month |
 | `fleet` | Fleet-wide status (`status`, default), `start`, `stop`, and the demand scaler (`watch`) across every HomeField VM on this Mac | `fleet [status] [--json]` prints per-VM rows and `total`/`online`/`idle`/`busy`/`offline` counts; `fleet start` boots all VMs and prints the fleet summary; `fleet start`/`fleet stop` take `--route-local`/`--route-hosted` for every VM; `fleet watch [--interval SEC] [--max-ticks N]` runs the demand scaler's ticks — spare VMs behind a busy fleet, and (opt-in) scale-to-zero with wake-on-demand (see the runbook, "The demand scaler") |
 | `webhook` | The opt-in webhook receiver: GitHub's `workflow_job` deliveries ring the demand scaler through a cloudflared tunnel instead of waiting up to a tick interval | `webhook setup --hostname FQDN [--port N] [--overwrite-dns]` creates the tunnel, routes the DNS name, writes the 0600 webhook secret and installs the `com.homefield.webhook` LaunchAgent (needs a one-time `cloudflared tunnel login` and a domain on the Cloudflare account; the hostname must be a first-level subdomain of that domain — the zone's free Universal SSL certificate covers only the apex and `*.<domain>`, so a deeper name gets a TLS alert 40 at the edge; an existing DNS record for the hostname is refused unless `--overwrite-dns`, because the record may point at another tunnel or service); `webhook connect REPO` subscribes a repository to `workflow_job` (repo admin via gh; safe to re-run); `webhook status`; `webhook remove [--purge]`. Deliveries are HMAC-verified (`X-Hub-Signature-256`) before anything else; the receiver listens on 127.0.0.1 only, and each verified delivery spawns one `fleet watch --max-ticks 1` tick |
-| `update` | Update the installed tool and every idle VM to the latest patch release (or branch head), then verify with `diagnose` | `--check` checks without applying; `--allow-minor` opts into minor/major bumps; `--auto` runs periodic check/apply per `HOMEFIELD_AUTO_UPDATE`; `--schedule install\|remove\|status` manages the macOS LaunchAgent; rolls back on failure |
+| `update` | Update the installed tool and every idle VM to the latest patch release (or branch head), then verify with `diagnose` | `--check` checks without applying; `--allow-minor` opts into minor/major bumps; `--auto` runs periodic check/apply per `HOMEFIELD_AUTO_UPDATE`, and in `patch` mode also upgrades idle VMs an earlier update skipped; `--schedule install\|remove\|status` manages the macOS LaunchAgent; rolls back on failure |
 | `version` | The installed version, and whether a newer release exists (read from GitHub's public API; a private fork set with `HOMEFIELD_REPO` is not checked) | |
 
 ## Environment variables
@@ -67,7 +67,7 @@ agents that drive the tool without a human in the loop. The guides:
 | `HOMEFIELD_STATE_DIR` | Where the per-instance state files live (default `~/.local/state/homefield`) |
 | `HOMEFIELD_LIMA_CACHE_DIR` | Lima's download cache root for `preflight` image caching (default `~/Library/Caches/lima`) |
 | `HOMEFIELD_LIMA_TEMPLATE` | Override the Lima template YAML path checked by `preflight` image pre-fetching |
-| `HOMEFIELD_AUTO_UPDATE` | Periodic mode for `homefield update --auto`: `off` (default), `notify` (check only), or `patch` (auto-apply patch bumps while idle) |
+| `HOMEFIELD_AUTO_UPDATE` | Periodic mode for `homefield update --auto`: `off` (default), `notify` (check only), or `patch` (auto-apply patch bumps while idle, and upgrade a VM that is behind once it is up and idle) |
 | `HOMEFIELD_UPDATE_INTERVAL` | Seconds between `homefield update --auto` checks and LaunchAgent runs (default `21600` = 6h; `0` disables). The auto gate tolerates launchd's `StartInterval` jitter: a run from 90% of the interval on still checks |
 | `HOMEFIELD_AUTO_UPDATE_MINOR` | Set `1` to allow minor/major bumps in `HOMEFIELD_AUTO_UPDATE=patch` mode (default `0`) |
 | `HOMEFIELD_WATCH_SLEEP_BUDGET` | Seconds the sleep-side flip may take before the watcher kills it (default 20, of the ~30 s macOS grants before it forces the sleep) |
@@ -123,6 +123,7 @@ produce, and print nothing else on stdout.
                      "last_mode": "wake", "last_result": "ok"},
   "demand_scaler": {"state": "ok", "last_tick": "2026-11-20 09:00:00",
                      "last_result": "ok", "last_action": "wake"},
+  "homefield": {"installed": "v0.6.2 (fd8f626)", "vm": "v0.6.1 (0a1b2c3)", "vm_behind": true},
   "webhook": {"agent": "loaded", "config": "ok", "secret": "present",
                "receiver": "listening", "port": "8787",
                "url": "https://hooks.example.com/webhook"},
@@ -138,6 +139,11 @@ produce, and print nothing else on stdout.
 does), `unknown` or `skipped`; all but `ok` and `skipped` are warnings, not problems. `servers` lists
 what `--dns` set, and is empty when the VM uses the Mac's resolver
 ([DNS in the VM](runbook.md#dns-in-the-vm)).
+
+`homefield` is this Mac's version and the one the VM was last upgraded with
+(`null` when there is no record). `vm_behind` is a warning, not a problem, and
+`null` when the tool runs from a git checkout. It is absent when the VM does
+not exist.
 
 `ephemeral` is present only for an `--ephemeral` instance: the saved reset
 switch and both error records (the reset's and the registration's, `null`
@@ -173,6 +179,7 @@ document.
   "service": {"state": "running", "unit": "actions.runner.acme.test.service"},
   "job": {"state": "idle"},
   "version": "2.338.0",
+  "homefield": {"installed": "v0.6.2 (fd8f626)", "vm": "v0.6.2 (fd8f626)", "vm_behind": false},
   "npm": "ok",
   "extra_packages": ["libpq-dev"],
   "ephemeral": {"reset_vm": true, "reset_error": null, "error": null, "awaiting_reregistration": false},
@@ -183,7 +190,9 @@ document.
 `on_github.state` is `listed`, `not_listed`, `timeout` or `not_checked`;
 `job.state` is `running`, `idle` or `unknown`; `npm` is `ok`, `broken` or
 `unknown`; `loopback.state` is `verified`, `not-verified`, `open`, `stale`,
-`skipped` or `unknown`. `ephemeral` is present only for an `--ephemeral`
+`skipped` or `unknown`. `version` is the runner's; `homefield` is as in
+`diagnose --json`, for a stopped VM too, and does not change `healthy`.
+`ephemeral` is present only for an `--ephemeral`
 instance, with the reset switch, both error records, and whether the runner
 is awaiting its next registration. `healthy` is false when a fact that must be answerable was not (a
 job or npm state unknown, the runner removed from GitHub, the VM unaskable) —

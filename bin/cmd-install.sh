@@ -1062,6 +1062,7 @@ cmd_install() {
     die "${cmd}: could not record the registration for ${INSTANCE}; no token goes into the VM (fix the state directory: $(state_file))"
   run_provision "RUNNER_TOKEN=${token}"$'\n' "${env[@]}"
   token=""
+  vm_version_record
   state_set job_cleanup "$job_cleanup"
   state_set reset_vm "$reset_vm"
   state_set reset_error ""
@@ -1313,6 +1314,7 @@ upgrade_single() {
       die "upgrade: the base VM ${RESET_BASE} is upgraded but still running; stop it by hand (limactl stop ${RESET_BASE}) — the next reset's clone needs it stopped"
     fi
   fi
+  vm_version_record
   runner_back
 }
 
