@@ -457,6 +457,79 @@ update_auto_record() {
   update_write_last_check "$1"
 }
 
+# update_catch_up: upgrade the VMs an earlier update skipped (#379), for an
+# --auto run in patch mode that has no new version to install. A VM that is
+# behind this tool, running and idle is upgraded; a stopped or busy one is
+# marked, and the demand scaler upgrades it when it is next up and idle, before
+# it stops it (lib/state.sh, the catch-up mark). Nothing is started, and there
+# is no older tool to roll back to: a failed upgrade is reported, and the next
+# run tries again. An ephemeral VM is left to its owner: `re-register --watch`
+# takes the stopped service of an upgrade for a finished job, and may delete the
+# VM under it.
+update_catch_up() {
+  local list="$INSTANCE" vm st job reg saved="$INSTANCE" rc=0 tries=0 behind=()
+  if [ "$EXPLICIT_INSTANCE" != 1 ] && ! list="$(vm_instances)"; then
+    log "auto-update: could not list the VMs; not checking whether one is behind"
+    return 0
+  fi
+  while IFS= read -r vm; do
+    [ -n "$vm" ] || continue
+    INSTANCE="$vm"
+    [ "$(state_get ephemeral)" != 1 ] || continue
+    if vm_version_behind; then behind+=("$vm"); fi
+  done <<<"$list"
+  INSTANCE="$saved"
+  [ "${#behind[@]}" -gt 0 ] || return 0
+  if route_watcher_is_running; then
+    log "auto-update: not catching up VMs; the sleep/wake watcher is running"
+    return 0
+  fi
+  # A tick takes seconds, and the next run is hours away: wait for it.
+  until scale_tick_lock_acquire; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge "${HOMEFIELD_SCALE_PRUNE_WAIT:-30}" ]; then
+      log "auto-update: not catching up VMs; a fleet watch tick holds the scale lock"
+      return 0
+    fi
+    /bin/sleep 0.5 2>/dev/null || /bin/sleep 1
+  done
+  trap update_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  for vm in "${behind[@]}"; do
+    INSTANCE="$vm"
+    st="$(vm_status)" || st=""
+    job=0 reg=0
+    if [ "$st" = Running ]; then
+      GUEST_NO_START=1 registered || reg=$?
+      GUEST_NO_START=1 job_running || job=$?
+    fi
+    # Kept by uninstall --keep-vm: upgrade has nothing to do there.
+    [ "$reg" != 1 ] || continue
+    if [ -z "$st" ] || [ "$job" -ge 2 ] || [ "$reg" -ge 2 ]; then
+      echo "homefield: auto-update: could not ask VM ${vm} whether it is idle; it stays behind for now" >&2
+    elif [ "$st" != Running ] || [ "$job" = 0 ]; then
+      if catch_up_mark; then
+        log "auto-update: VM ${vm} is behind and $([ "$st" = Running ] && echo busy || echo "$st"); it is upgraded when it is next up and idle, or run bin/homefield upgrade --instance ${vm}"
+      else
+        echo "homefield: auto-update: could not write $(catch_up_file); upgrade VM ${vm} by hand" >&2
+        rc=1
+      fi
+    else
+      rm -f "$(catch_up_file)"
+      log "auto-update: VM ${vm} is behind; upgrading it"
+      if ! "${BASH:-bash}" "$ROOT/bin/homefield" ${COLOR_ARG:+"$COLOR_ARG"} --instance "$vm" upgrade </dev/null; then
+        echo "homefield: auto-update: could not upgrade VM ${vm} (log above); the next run tries again" >&2
+        rc=1
+      fi
+    fi
+  done
+  INSTANCE="$saved"
+  update_cleanup
+  trap - EXIT INT TERM
+  return "$rc"
+}
+
 update_plist_path() {
   printf '%s/com.homefield.update.plist' "${HOMEFIELD_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 }
@@ -476,6 +549,7 @@ update_schedule() {
       else
         auto_mode="notify"
       fi
+      [ "$auto_mode" = patch ] || catch_up_clear_all
       minor_val="${HOMEFIELD_AUTO_UPDATE_MINOR:-0}"
       dir="$(dirname "$plist")"
       state_dir="$(update_state_dir)"
@@ -495,6 +569,7 @@ update_schedule() {
       log "installed update schedule (${plist}, interval=${interval}s, mode=${auto_mode})"
       ;;
     remove)
+      catch_up_clear_all
       if [ -f "$plist" ]; then
         launch_agent_unload "$plist"
         rm -f "$plist"
@@ -529,6 +604,7 @@ cmd_update() {
 
   if [ "$UPD_AUTO" = 1 ]; then
     auto_mode="$(update_auto_mode)"
+    [ "$auto_mode" = patch ] || catch_up_clear_all
     if [ "$auto_mode" = "off" ]; then
       log "auto-update is disabled (HOMEFIELD_AUTO_UPDATE=off)"
       return 0
@@ -569,11 +645,13 @@ cmd_update() {
     fixed)
       log "installed at a fixed commit (${UPD_COMMIT:0:7}), so there is no ref to update"
       update_auto_record "$now"
+      [ "$auto_mode" != patch ] || update_catch_up || return 1
       return 0
       ;;
     up-to-date)
       log "homefield is up to date (${UPD_REF}${UPD_COMMIT:+ (${UPD_COMMIT:0:7})})"
       update_auto_record "$now"
+      [ "$auto_mode" != patch ] || update_catch_up || return 1
       return 0
       ;;
     minor-blocked)
@@ -586,6 +664,7 @@ cmd_update() {
       if [ "$UPD_AUTO" = 1 ]; then
         log "auto-update: skipping ${UPD_TARGET_REF} (set HOMEFIELD_AUTO_UPDATE_MINOR=1 to allow minor/major bumps)"
         update_auto_record "$now"
+        update_catch_up || return 1
         return 0
       fi
       die "update: refusing minor/major bump ${UPD_TARGET_REF} without --allow-minor"

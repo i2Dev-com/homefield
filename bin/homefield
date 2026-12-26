@@ -459,7 +459,9 @@ update:
   --allow-minor      allow minor/major bumps (may change the routing expression)
   --auto             periodic check/apply governed by HOMEFIELD_AUTO_UPDATE
                      (off, notify, patch), HOMEFIELD_UPDATE_INTERVAL (default
-                     21600s), and HOMEFIELD_AUTO_UPDATE_MINOR (default 0)
+                     21600s), and HOMEFIELD_AUTO_UPDATE_MINOR (default 0);
+                     in patch mode it also upgrades a VM an earlier update
+                     skipped, once that VM is up and idle
   --schedule ACTION  manage the macOS LaunchAgent (install, remove, status)
 EOF
 }

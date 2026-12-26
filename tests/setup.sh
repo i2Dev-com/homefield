@@ -347,8 +347,9 @@ record "...the group's repositories were asked for by its id" "1" "$(called 'run
 record "...install's closing text is not printed" "no" "$(has "$out" 'Registered. Next:')"
 record "...the summary comes after the wait for the runner" "yes" \
   "$(has "${out%%✓ VM homefield created*}" 'is online: labels')"
-record "...the group was recorded for reset, beside the cleanup, reset and fallback switches" "group_created=acme/homefield-ci/7/github.com
+record "...the group was recorded for reset, beside the version, cleanup, reset and fallback records" "group_created=acme/homefield-ci/7/github.com
 ever_registered=1
+tool_version=checkout
 job_cleanup=0
 reset_vm=0
 reset_error=

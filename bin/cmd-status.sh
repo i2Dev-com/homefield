@@ -117,7 +117,7 @@ ST_CREATED="" ST_STATUS="" ST_REG="unknown" ST_GH="not_checked" ST_GH_STATUS=""
 ST_SVC="unknown" ST_UNIT="" ST_JOB="unknown" ST_VER="" ST_NPM="unknown"
 ST_PKGS_STATE="unknown" ST_PKGS="" ST_ASKFAIL=0 ST_REMOVED=0
 ST_LB_STATE="unknown" ST_LB_DETAIL=""
-ST_DARK=0 ST_DARK_URL="" ST_DARK_DAYS=""
+ST_DARK=0 ST_DARK_URL="" ST_DARK_DAYS="" ST_BEHIND=0
 
 # st_collect_dark: a stopped VM cannot be asked for its runner, but the demand
 # scaler recorded it before it stopped the VM. GitHub removes a runner that
@@ -140,7 +140,7 @@ st_collect() {
   ST_SVC="unknown" ST_UNIT="" ST_JOB="unknown" ST_VER="" ST_NPM="unknown"
   ST_PKGS_STATE="unknown" ST_PKGS=""; ST_ASKFAIL=0; ST_REMOVED=0
   ST_LB_STATE="unknown"; ST_LB_DETAIL=""
-  ST_DARK=0; ST_DARK_URL=""; ST_DARK_DAYS=""
+  ST_DARK=0; ST_DARK_URL=""; ST_DARK_DAYS=""; ST_BEHIND=0
   # The runner's details too: fleet status collects several VMs in one
   # process, and a name, URL or id read for a previous VM must not stand in
   # for this one's when it cannot be asked.
@@ -157,6 +157,8 @@ st_collect() {
     return 0
   fi
   ST_CREATED="yes"
+  # From this Mac's records, so a stopped VM answers too (#379).
+  if vm_version_behind; then ST_BEHIND=1; fi
   if [ "$ST_STATUS" != "Running" ]; then
     [ "$ST_STATUS" != "Stopped" ] || st_collect_dark
     return 0
@@ -260,6 +262,7 @@ st_render_human() {
   echo "VM ${INSTANCE}: ${ST_STATUS}"
   if [ "$ST_STATUS" != "Running" ]; then
     st_render_dark
+    [ "$ST_BEHIND" = 0 ] || echo "homefield: $(vm_version_note)"
     return 0
   fi
   case "$ST_LB_STATE" in
@@ -331,6 +334,7 @@ st_render_human() {
     idle) echo "job: idle" ;;
     *) echo "job: unknown (could not ask the VM)" ;;
   esac
+  [ "$ST_BEHIND" = 0 ] || echo "homefield: $(vm_version_note)"
   echo "runner version: $ST_VER"
   case "$ST_NPM" in
     ok) echo "npm: ok" ;;
@@ -388,6 +392,7 @@ st_render_json() {
   fi
   printf '  "job": {"state": %s},\n' "$(json_str "$ST_JOB")"
   printf '  "version": %s,\n' "$(json_nstr "$ST_VER")"
+  [ "$ST_CREATED" != yes ] || printf '  "homefield": %s,\n' "$(vm_version_json "$ST_BEHIND")"
   printf '  "npm": %s,\n' "$(json_str "$ST_NPM")"
   if [ "$ST_PKGS_STATE" = listed ]; then
     printf '  "extra_packages": %s,\n' "$(json_words "$ST_PKGS")"

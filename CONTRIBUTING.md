@@ -38,6 +38,7 @@ bash tests/runner-name.sh          # RUNNER_NAME and RUNNER_GROUP validation
 bash tests/start-stop.sh           # `homefield start` and `homefield stop`
 bash tests/status-json.sh          # `homefield status --json`
 bash tests/suite-isolation.sh      # run-suites.sh fails a suite that touches the LaunchAgents
+bash tests/vm-version.sh           # a VM behind this version of HomeField: status and diagnose
 bash tests/run-suites.sh           # all of the above in a bounded worker pool, as CI runs them
 shellcheck --severity=info bin/homefield install.sh bin/cmd-*.sh bin/lib/*.sh \
   tools/tap-release.sh \

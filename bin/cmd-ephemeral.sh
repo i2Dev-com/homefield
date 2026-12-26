@@ -72,6 +72,7 @@ reset_vm_cycle() {
   # The clone inherited the base's config, reset-base marker included; a
   # working VM that looks like a base would be skipped by vm_instances.
   strip_base_marker "$INSTANCE"
+  vm_version_from_base
   state_set reset_error ""
   log "cloned a fresh VM ${INSTANCE} from ${base}"
   return 0
@@ -129,6 +130,7 @@ re_register_single() {
       return 1
     fi
     strip_base_marker "$INSTANCE"
+    vm_version_from_base
     state_set reset_error ""
     recovery=1
   fi

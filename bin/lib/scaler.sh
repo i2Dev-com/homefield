@@ -1628,6 +1628,47 @@ scale_tick_lock_acquire() {
 
 scale_tick_lock_release() { lock_release "$(route_watcher_dir)/scale.lock"; }
 
+# scale_catch_up_due <vm>: whether an idle VM waits for the upgrade an
+# auto-update skipped (#379). The tick then leaves it up and upgrades one such
+# VM at its end; a later tick stops it.
+scale_catch_up_due() {
+  local INSTANCE="$1"
+  catch_up_due || return 1
+  [ -n "$SCALE_CATCH_UP" ] || SCALE_CATCH_UP="$1"
+}
+
+# scale_catch_up <vm>: that upgrade. One that fails takes the mark with it, so it
+# is not repeated every tick and does not keep the VM from being stopped; the
+# next `update --auto` marks it again. The agent kills a tick when the Mac goes
+# to sleep, which leaves the runner stopped and the VM half provisioned: the
+# mark then still says "retry", and the next tick finishes the upgrade instead
+# of stopping the VM. That second attempt drops the mark first, so it is the
+# last. The tick may have taken minutes to get here: a VM that was stopped since
+# is not started, and one that took a job keeps its mark.
+scale_catch_up() {
+  local INSTANCE="$1" job=0 reg=0 f
+  f="$(catch_up_file)"
+  [ "$(vm_status_of "$INSTANCE")" = Running ] || return 0
+  GUEST_NO_START=1 registered || reg=$?
+  if [ "$reg" = 1 ]; then rm -f "$f"; return 0; fi
+  GUEST_NO_START=1 job_running || job=$?
+  [ "$job" = 1 ] && [ "$reg" = 0 ] || return 0
+  if grep -qx retry "$f"; then
+    rm -f "$f" || return 1
+  else
+    echo retry >>"$f" || return 1
+  fi
+  log "fleet watch: ${INSTANCE} is idle and behind this version of HomeField; upgrading it before it is stopped"
+  local rc=0
+  scale_exec upgrade --instance "$INSTANCE" || rc=$?
+  rm -f "$f"
+  if [ "$rc" != 0 ]; then
+    echo "homefield: fleet watch: could not upgrade ${INSTANCE} (log above); it stays behind until the next auto-update run" >&2
+    return 1
+  fi
+  SCALE_ACTION="upgraded ${INSTANCE}"
+}
+
 # fleet_watch_tick: one evaluation. The order is the lifecycle: reconcile
 # the scale record with the Mac (a secondary deleted by hand leaves it),
 # then the stop side (the idle cooldown), then the demand side (the queued
@@ -1636,6 +1677,7 @@ scale_tick_lock_release() { lock_release "$(route_watcher_dir)/scale.lock"; }
 fleet_watch_tick() {
   SCALE_ACTION="none"
   SCALE_STARTED=0
+  SCALE_CATCH_UP=""
   local rc=0 now list name st jrc saw_running=0 saw_unknown=0 all_busy=1 saw_busy=0 unaskable=0 i idx idle j recorded zero_on added write_ok
   if route_watcher_is_running; then
     log "fleet watch: the sleep/wake watcher is running; standing down until it is done"
@@ -1868,7 +1910,7 @@ fleet_watch_tick() {
           ;;
         no)
           idle=$((now - SCALE_BUSY[i]))
-          if [ "$idle" -ge "$idle_max" ]; then
+          if [ "$idle" -ge "$idle_max" ] && ! scale_catch_up_due "${SCALE_NAME[i]}"; then
             # With the scale-to-zero opt-in on, the identity is read
             # while the VM still runs: it comes from the guest's
             # .runner, which is gone once the VM is down — a read after
@@ -2025,6 +2067,7 @@ fleet_watch_tick() {
       fi
       idle=$((now - pbusy))
       [ "$idle" -ge "$idle_max" ] || continue
+      ! scale_catch_up_due "${FLEET_NAME[i]}" || continue
       # The wake identity must be in the record before the stop: the
       # identity cannot be read through a stopped guest, so a VM stopped
       # without it could never match demand again — and GitHub's listing
@@ -2196,6 +2239,11 @@ fleet_watch_tick() {
   # has just stopped.
   if [ "$saw_unknown" = 0 ] && [ "$stopped_now" = 0 ] && [ "$grow_started" = 0 ] && [ "$SCALE_STARTED" = 0 ]; then
     scale_keepalive "$now" || rc=1
+  fi
+
+  # Last: it takes minutes, and the queued jobs above should not wait for it.
+  if [ -n "$SCALE_CATCH_UP" ]; then
+    scale_catch_up "$SCALE_CATCH_UP" || rc=1
   fi
 
   fleet_watch_record "$rc" || rc=1
