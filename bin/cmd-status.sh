@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The status, start and stop commands, and the runner report they share.
 
-# runner_report <verbose>: the runner half of a status/start report — the
+# runner_report_collect, then runner_report_human <verbose>: the runner half of a
+# status/start report — the
 # registration, GitHub's listing, the service — the ~40 lines the two reports
 # share. "verbose" is start's form of the GitHub line (it names the status and
 # points at the runners page when the runner is listed but not online).
@@ -50,11 +51,6 @@ runner_report_collect() {
     RR_SVC=1
   fi
   return 0
-}
-
-runner_report() {
-  runner_report_collect "$@"
-  runner_report_human "${1:-}"
 }
 
 runner_report_human() {
@@ -546,11 +542,38 @@ cmd_status() {
 # is not the same fact as serving jobs, so start asks afterwards: registered,
 # service running and GitHub listing it online. status's helpers answer both
 # (runner_service_state, runner_on_github) and its GH_TIMEOUT bounds the GitHub
-# ask; install's 90 s wait (wait_online) is not used here: start reports now,
-# not after a poll. Read-only in the guest: nothing is provisioned or changed.
+# ask. A runner often connects a few seconds after its VM is up, so a VM this
+# command booted gets a short wait for it (start_wait_online); any other answer
+# is reported at once. Read-only in the guest: nothing is provisioned or changed.
+
+# start_wait_online: after a boot, with the runner's service running and GitHub
+# listing the runner but not as online, ask GitHub again until it is online or
+# START_ONLINE_WAIT seconds are over (#384). Leaves the last answer in RR_ON and
+# RUNNER_GH_STATUS, where runner_report_collect put the first. Not for a start the
+# demand scaler makes: it waits by its own settings afterwards
+# (wake_runner_ready). Both values can be overridden by the environment, for the
+# tests.
+START_ONLINE_WAIT=${START_ONLINE_WAIT:-60}
+START_ONLINE_INTERVAL=${START_ONLINE_INTERVAL:-5}
+start_wait_online() {
+  local deadline
+  [ "${HOMEFIELD_SCALE_INSTALL:-}" != 1 ] || return 0
+  [ "$RR_ASKFAIL" = 0 ] && [ "$RR_NOTREG" = 0 ] || return 0
+  [ "$RR_SVC" = 0 ] && [ "$RR_ON" = 0 ] && [ "$RUNNER_GH_STATUS" != online ] || return 0
+  log "waiting for the runner to come online (up to ${START_ONLINE_WAIT} s)"
+  deadline=$((SECONDS + START_ONLINE_WAIT))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    sleep "$START_ONLINE_INTERVAL"
+    RR_ON=0
+    runner_on_github "$RR_URL" "$RR_ID" || RR_ON=$?
+    if [ "$RR_ON" = 0 ] && [ "$RUNNER_GH_STATUS" = online ]; then return 0; fi
+    if [ "$RR_ON" = 1 ]; then RR_REMOVED=1; return 0; fi
+  done
+}
+
 # start_single / stop_single: one VM; vm_dispatch runs them for every VM by default.
 start_single() {
-  local route=0
+  local route=0 booted=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --route-local) route=1; shift ;;
@@ -564,11 +587,14 @@ start_single() {
     log "starting VM ${INSTANCE}"
     limactl start --tty=false "$INSTANCE" </dev/null ||
       die "could not start VM ${INSTANCE} (Lima failed; docs/runbook.md, \"Failure modes\" names the states that keep it from booting)"
+    booted=1
   fi
   echo "VM ${INSTANCE}: Running"
   # The guest answers only now; a VM that could not be asked is reported as
   # unknown, never read as "not registered" (#80).
-  runner_report verbose
+  runner_report_collect
+  [ "$booted" = 0 ] || start_wait_online
+  runner_report_human verbose
   [ "$RR_ASKFAIL" = 0 ] || return 1
   if [ "$RR_NOTREG" = 1 ]; then
     echo "  Register it, then run this again: bin/homefield install --instance ${INSTANCE} --url https://github.com/<org>[/<repo>]"

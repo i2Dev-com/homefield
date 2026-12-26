@@ -157,6 +157,7 @@ usage_cmd_start() {
              booted and online are separate facts. Exits 0 when every runner
              is online (service running, GitHub lists it online), 1 otherwise
              with the fix per VM; a failure on one never skips the next.
+             A VM it had to boot gets up to 60 s for its runner to come online.
   --route-local    route the repositories a stop flipped to hosted back to
                    this runner (or do it on every start of an --auto-route VM)
 EOF

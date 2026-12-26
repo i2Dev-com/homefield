@@ -734,7 +734,8 @@ hosted_activity_since() {
 # inside install cannot end the tick, the way vm_dispatch keeps one VM's
 # failure from the next.
 scale_exec() {
-  # HOMEFIELD_SCALE_INSTALL: this run is the scaler's own subprocess — a
+  # HOMEFIELD_SCALE_INSTALL: this run is the scaler's own subprocess. Its
+  # start does not wait for the runner; the tick does (start_wait_online). A
   # spare's install with --auto-route must not reload the route-watcher
   # LaunchAgent, because the unload would stop the very helper supervising
   # this tick (route_watcher_install preserves an installed agent for it).
