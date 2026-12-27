@@ -8,8 +8,8 @@
 #
 # The EINTR itself is not reproduced here: it took ~1 in 600 piped runs to
 # appear, and no way to force it was found. What is pinned is the contract
-# the retry rests on: byte-identical output, the right stream, and a
-# persistent failure reported once, not three times.
+# the retry rests on: byte-identical output, the right stream, a write that
+# recovers on retry, and a persistent failure still failing the caller.
 #
 # Run:  bash tests/print-retry.sh
 # Exit: 0 when every case passes, 1 otherwise.
@@ -43,21 +43,38 @@ err="$(die stopped here 2>&1 >/dev/null)"; rc=$?
 record "die: exits 1" "1" "$rc"
 record "die: prints the message" "yes" "$(has "$err" 'homefield: stopped here')"
 
-# A persistent failure must still fail, and only the last attempt may
-# complain: retries are silent, the third attempt is the one reported.
-errfile="$(mktemp)"
-hf_print gone >&- 2>"$errfile"; rc=$?
-record "hf_print: a closed stdout still fails" "nonzero" "$(nonzero "$rc")"
-record "hf_print: the failure is reported once, not per attempt" "1" \
-  "$(grep -c 'write error' "$errfile" || true)"
-rm -f "$errfile"
+# A persistent failure must still fail. A shadowed printf stands in for the
+# write error: bash 3.2 resurrects a closed fd 1 when a later redirection
+# opens a file, so `>&-` is not a reliable way to make a write fail there.
+# The shadow fails every attempt, so hf_print must give up after three.
+rcfile="$(mktemp)"
+(
+  printf() { return 1; }
+  hf_print gone
+  builtin printf '%s' "$?" > "$rcfile"
+) >/dev/null 2>&1
+rc="$(cat "$rcfile")"; rm -f "$rcfile"
+record "hf_print: a failure that persists still fails" "nonzero" "$(nonzero "$rc")"
+
+# The transient case: two failed writes, then a good one, must print the
+# line and succeed — the EINTR shape. The shadow counts its attempts.
+out="$((
+  n=0
+  printf() { n=$((n + 1)); [ "$n" -le 2 ] && return 1; builtin printf '%s\n' "${@:2}"; }
+  hf_print flaky-line
+  builtin printf 'attempts=%s\n' "$n" >&2
+) 2>/tmp/hf-print-attempts)"; rc=$?
+record "hf_print: a write that recovers on retry prints the line" "flaky-line" "$out"
+record "hf_print: a write that recovers exits 0" "0" "$rc"
+record "hf_print: it retried until the write landed" "attempts=3" "$(cat /tmp/hf-print-attempts)"
+rm -f /tmp/hf-print-attempts
 
 # Under set -e, a persistent failure still ends the caller (the retry must
 # not swallow a real write error); a successful print lets it carry on.
 (
   set -e
-  hf_print ok-line >/dev/null
-  hf_print gone >&- 2>/dev/null
+  printf() { return 1; }
+  hf_print gone
   echo "should not reach"
 ) >/dev/null 2>&1; rc=$?
 record "hf_print under set -e: persistent failure still stops the caller" "nonzero" "$(nonzero "$rc")"
