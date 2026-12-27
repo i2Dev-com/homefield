@@ -8,7 +8,7 @@
 # the runner before its jobs carry the guarded expression has nothing keeping
 # the runner to pull requests from its own branches.
 
-adopt_warn() { echo "homefield: warning: $(color_wrap 2 "$*")" >&2; }
+adopt_warn() { hf_print --stderr "homefield: warning: $(color_wrap 2 "$*")"; }
 
 # Set by the steps below, for the ones after them and the summary.
 ADOPT_TMP=""
@@ -575,12 +575,12 @@ adopt_snippets() {
       die "adopt: the routing options cannot be routed on (label ${label}, fallback ${ADOPT_FALLBACK})"
   fi
   echo
-  echo "Replace each job's runs-on with this expression, verbatim (docs/adopting.md, step 2):"
+  hf_print "Replace each job's runs-on with this expression, verbatim (docs/adopting.md, step 2):"
   echo
-  echo "    runs-on: ${expr}"
+  hf_print "    runs-on: ${expr}"
   echo
-  echo "Add the guard to a job that runs on every pull request, after checkout (step 3),"
-  echo "listing every job you routed:"
+  hf_print "Add the guard to a job that runs on every pull request, after checkout (step 3),"
+  hf_print "listing every job you routed:"
   echo
   if [ "$ADOPT_MODE" = guards ]; then
     python3 -I "$ROOT/tools/adopt.py" guard-snippet --label "$label" --jobs "$jobs" \
@@ -645,8 +645,8 @@ adopt_verify_commands() {
   local host
   host="$(github_host "")"
   log "to check that the jobs land on the local runner (docs/adopting.md, step 6), re-run the latest pull-request run of a workflow other than the routing guard (\"HomeField routing\": hosted by design) and read each job's runner:"
-  echo "  gh run list --repo $(host_repo "$host" "$1") --event pull_request --limit 15"
-  echo "  gh run rerun <run-id> --repo $(host_repo "$host" "$1")"
+  hf_print "  gh run list --repo $(host_repo "$host" "$1") --event pull_request --limit 15"
+  hf_print "  gh run rerun <run-id> --repo $(host_repo "$host" "$1")"
 }
 
 # 1 once a report of the jobs was printed (what the last line of adopt says).
@@ -865,9 +865,9 @@ adopt_verify() {
 adopt_setup_cleanup() {
   [ "$ADOPT_SETUP_BRANCH_MADE" = 1 ] && [ "$ADOPT_SETUP_PR_MADE" = 0 ] && [ "$ADOPT_SETUP_PR_PENDING" = 0 ] || return 0
   ADOPT_SETUP_BRANCH_MADE=0
-  echo "homefield: removing ${SETUP_BRANCH} on ${ADOPT_SETUP_REPO}, which has no pull request" >&2
+  hf_print --stderr "homefield: removing ${SETUP_BRANCH} on ${ADOPT_SETUP_REPO}, which has no pull request"
   gh api --hostname "$ADOPT_GH_HOST" -X DELETE "repos/${ADOPT_SETUP_REPO}/git/refs/heads/${SETUP_BRANCH}" >/dev/null 2>&1 ||
-    echo "homefield: could not remove ${SETUP_BRANCH} on ${ADOPT_SETUP_REPO} (it may not have been created): delete it by hand if it exists" >&2
+    hf_print --stderr "homefield: could not remove ${SETUP_BRANCH} on ${ADOPT_SETUP_REPO} (it may not have been created): delete it by hand if it exists"
 }
 
 # adopt_setup_exit: the EXIT trap of a --setup run. Besides the cleanup, a
@@ -1216,22 +1216,22 @@ adopt_interrupted() {
     kill "$ADOPT_WAIT_SLEEPER" 2>/dev/null || :
   fi
   [ "${2:-}" != parent ] || lead="setup has ended, so adopt stopped"
-  echo >&2
+  hf_print --stderr 
   if [ "$ADOPT_SWITCH_DONE" = 1 ]; then
     # ADOPT_SWITCH_OUTCOME is set before the switch runs, so only this flag,
     # set once adopt_switch returned, says that it is over.
-    echo "homefield: ${lead} after its work was done (runner group ${ADOPT_GROUP_OUTCOME}; routing ready; CI_RUNNER ${ADOPT_SWITCH_OUTCOME}). Only the optional check that the jobs land on the local runner was cut short, and a re-run of the latest run may be in flight. To check by hand:" >&2
+    hf_print --stderr "homefield: ${lead} after its work was done (runner group ${ADOPT_GROUP_OUTCOME}; routing ready; CI_RUNNER ${ADOPT_SWITCH_OUTCOME}). Only the optional check that the jobs land on the local runner was cut short, and a re-run of the latest run may be in flight. To check by hand:"
     adopt_verify_commands "$ADOPT_SETUP_REPO" >&2
   elif [ "$ADOPT_WAIT_MERGED" = 1 ]; then
-    echo "homefield: ${lead} after ${ADOPT_SETUP_PR_URL} was merged, before adopt finished: ${ADOPT_SETUP_REPO} may or may not have been added to the runner group, and CI_RUNNER may or may not be set. Run again to finish (it is safe to repeat): ${ADOPT_PLAIN_CMD}" >&2
+    hf_print --stderr "homefield: ${lead} after ${ADOPT_SETUP_PR_URL} was merged, before adopt finished: ${ADOPT_SETUP_REPO} may or may not have been added to the runner group, and CI_RUNNER may or may not be set. Run again to finish (it is safe to repeat): ${ADOPT_PLAIN_CMD}"
   elif [ "$ADOPT_SETUP_PR_MADE" = 1 ] && [ "$ADOPT_WAIT" = 1 ]; then
-    echo "homefield: ${lead} while waiting for ${ADOPT_SETUP_PR_URL}. It and its branch are untouched, and nothing was switched or added to the runner group. Once it is merged, run: ${ADOPT_PLAIN_CMD}" >&2
+    hf_print --stderr "homefield: ${lead} while waiting for ${ADOPT_SETUP_PR_URL}. It and its branch are untouched, and nothing was switched or added to the runner group. Once it is merged, run: ${ADOPT_PLAIN_CMD}"
   elif [ "$ADOPT_SETUP_PR_MADE" = 1 ]; then
-    echo "homefield: ${lead} after opening ${ADOPT_SETUP_PR_URL}. It and its branch are untouched, and nothing was switched or added to the runner group. Once it is merged, run: ${ADOPT_PLAIN_CMD}" >&2
+    hf_print --stderr "homefield: ${lead} after opening ${ADOPT_SETUP_PR_URL}. It and its branch are untouched, and nothing was switched or added to the runner group. Once it is merged, run: ${ADOPT_PLAIN_CMD}"
   elif [ "$ADOPT_SETUP_PR_PENDING" = 1 ]; then
-    echo "homefield: ${lead} while the pull request was being opened; it may exist: look at https://${ADOPT_GH_HOST}/${ADOPT_SETUP_REPO}/pulls. If there is none, delete the branch (gh api --hostname ${ADOPT_GH_HOST} -X DELETE repos/${ADOPT_SETUP_REPO}/git/refs/heads/${SETUP_BRANCH}) and run again. The branch was left in place. Nothing was switched or added to the runner group." >&2
+    hf_print --stderr "homefield: ${lead} while the pull request was being opened; it may exist: look at https://${ADOPT_GH_HOST}/${ADOPT_SETUP_REPO}/pulls. If there is none, delete the branch (gh api --hostname ${ADOPT_GH_HOST} -X DELETE repos/${ADOPT_SETUP_REPO}/git/refs/heads/${SETUP_BRANCH}) and run again. The branch was left in place. Nothing was switched or added to the runner group."
   else
-    echo "homefield: ${lead} before the pull request was opened. Nothing was switched or added to the runner group." >&2
+    hf_print --stderr "homefield: ${lead} before the pull request was opened. Nothing was switched or added to the runner group."
   fi
   exit "$status"
 }

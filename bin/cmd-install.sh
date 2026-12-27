@@ -108,7 +108,7 @@ wait_online() {
   done
   WAIT_RESULT="not-online"
   WAIT_SEEN="$seen"
-  echo "homefield: warning: ${name} is not online after $((ONLINE_WAIT_TRIES * ONLINE_WAIT_INTERVAL)) s (${seen:-not listed yet}); check ${page} and bin/homefield status" >&2
+  hf_print --stderr "homefield: warning: ${name} is not online after $((ONLINE_WAIT_TRIES * ONLINE_WAIT_INTERVAL)) s (${seen:-not listed yet}); check ${page} and bin/homefield status"
   return 0
 }
 
@@ -122,25 +122,25 @@ group_advice() {
   [ "$SETUP" != 1 ] || verb=setup
   case "$GROUP_STATE" in
     narrow | created)
-      echo "${first}It is in the runner group ${group}, which admits only the"
-      echo "${rest}repositories added to it: $(setup_adopt_hint) --repo <owner>/<repo> adds one."
+      hf_print "${first}It is in the runner group ${group}, which admits only the"
+      hf_print "${rest}repositories added to it: $(setup_adopt_hint) --repo <owner>/<repo> adds one."
       ;;
     default)
-      echo "${first}It is in the Default group: every repository in the organization can"
-      echo "${rest}use it (docs/runbook.md, \"Runner group\")."
+      hf_print "${first}It is in the Default group: every repository in the organization can"
+      hf_print "${rest}use it (docs/runbook.md, \"Runner group\")."
       ;;
     wide)
-      echo "${first}Narrow the runner group ${group} as warned above, then add"
-      echo "${rest}the repositories that should use it (docs/runbook.md, \"Runner group\")."
+      hf_print "${first}Narrow the runner group ${group} as warned above, then add"
+      hf_print "${rest}the repositories that should use it (docs/runbook.md, \"Runner group\")."
       ;;
     unchecked)
-      echo "${first}Check the runner group ${group} by hand: selected repositories,"
-      echo "${rest}public ones off (docs/runbook.md, \"Runner group\")."
+      hf_print "${first}Check the runner group ${group} by hand: selected repositories,"
+      hf_print "${rest}public ones off (docs/runbook.md, \"Runner group\")."
       ;;
     personal)
-      echo "${first}It serves only ${slug}: a personal account has no account-wide runners or"
-      echo "${rest}runner groups. Another repository needs its own registration and its own VM:"
-      echo "${rest}homefield ${verb} --instance <name> --url https://github.com/<owner>/<repo>."
+      hf_print "${first}It serves only ${slug}: a personal account has no account-wide runners or"
+      hf_print "${rest}runner groups. Another repository needs its own registration and its own VM:"
+      hf_print "${rest}homefield ${verb} --instance <name> --url https://github.com/<owner>/<repo>."
       ;;
   esac
 }
@@ -150,8 +150,8 @@ group_advice() {
 registered_next_steps() {
   local group="$1" slug="${2%/}"
   slug="$(url_path "$slug")"
-  echo
-  echo "Registered. Next:"
+  hf_print ''
+  hf_print "Registered. Next:"
   group_advice "$group" "$slug" "  - " "    "
   cat <<EOF
   - Route jobs from a repository: docs/adopting.md, then
@@ -175,11 +175,11 @@ SETUP_VM_WAS=""
 # -k), the summary flags it instead of reporting a plain pass.
 setup_vm_lines() {
   if [ -z "$SETUP_VM_WAS" ]; then
-    echo "✓ VM ${INSTANCE} created (Running)"
+    hf_print "✓ VM ${INSTANCE} created (Running)"
   elif [ "$SETUP_VM_WAS" = Running ]; then
-    echo "✓ VM ${INSTANCE} already existed (Running)"
+    hf_print "✓ VM ${INSTANCE} already existed (Running)"
   else
-    echo "✓ VM ${INSTANCE} already existed (${SETUP_VM_WAS}); started"
+    hf_print "✓ VM ${INSTANCE} already existed (${SETUP_VM_WAS}); started"
   fi
   # The isolation claim is about the mounts; the loopback verdict is a
   # separate fact, and every state but verified (and the stubbed empty one)
@@ -187,16 +187,16 @@ setup_vm_lines() {
   # loopback is the boundary the probe exists to catch.
   case "${LOOPBACK_STATE:-}" in
     verified | "")
-      echo "✓ Isolation verified (no host data mounts)"
+      hf_print "✓ Isolation verified (no host data mounts)"
       ;;
     not-verified)
-      echo "! Isolation verified (no host data mounts); host loopback not verified"
+      hf_print "! Isolation verified (no host data mounts); host loopback not verified"
       ;;
     skipped)
-      echo "! Isolation verified (no host data mounts); host loopback probe skipped"
+      hf_print "! Isolation verified (no host data mounts); host loopback probe skipped"
       ;;
     open)
-      echo "! Isolation verified (no host data mounts); the VM can reach the Mac's loopback"
+      hf_print "! Isolation verified (no host data mounts); the VM can reach the Mac's loopback"
       ;;
   esac
 }
@@ -247,9 +247,9 @@ warm_vm() {
 
 setup_warm_line() {
   case "$WARM_STATE" in
-    warm) echo "✓ VM warm (docker, runner, timers)" ;;
-    incomplete) echo "! Warm-up incomplete (${WARM_DETAIL:-unknown}): run homefield diagnose" ;;
-    *) echo "! Warm-up not verified (could not ask the VM): run homefield diagnose" ;;
+    warm) hf_print "✓ VM warm (docker, runner, timers)" ;;
+    incomplete) hf_print "! Warm-up incomplete (${WARM_DETAIL:-unknown}): run homefield diagnose" ;;
+    *) hf_print "! Warm-up not verified (could not ask the VM): run homefield diagnose" ;;
   esac
 }
 
@@ -257,13 +257,13 @@ setup_warm_line() {
 setup_group_line() {
   local group="${1:-homefield-ci}" slug="$2"
   case "$GROUP_STATE" in
-    created) echo "✓ Runner group ${group} created (selected repositories, public off)" ;;
-    narrow) echo "✓ Runner group ${group} exists (selected repositories, public off)" ;;
-    default) echo "✓ Runner group Default (every repository in the organization can use it)" ;;
-    wide) echo "! Runner group ${group} is wider than recommended: narrow it (docs/runbook.md, \"Runner group\")" ;;
-    unchecked) echo "! Runner group ${group} was not checked: confirm it by hand (selected repositories, public off)" ;;
-    personal) echo "✓ Registered to ${slug} only (a personal account has no runner groups)" ;;
-    repo) echo "✓ Registered to ${slug} only (a repository has no runner groups)" ;;
+    created) hf_print "✓ Runner group ${group} created (selected repositories, public off)" ;;
+    narrow) hf_print "✓ Runner group ${group} exists (selected repositories, public off)" ;;
+    default) hf_print "✓ Runner group Default (every repository in the organization can use it)" ;;
+    wide) hf_print "! Runner group ${group} is wider than recommended: narrow it (docs/runbook.md, \"Runner group\")" ;;
+    unchecked) hf_print "! Runner group ${group} was not checked: confirm it by hand (selected repositories, public off)" ;;
+    personal) hf_print "✓ Registered to ${slug} only (a personal account has no runner groups)" ;;
+    repo) hf_print "✓ Registered to ${slug} only (a repository has no runner groups)" ;;
   esac
 }
 
@@ -272,28 +272,28 @@ setup_group_line() {
 setup_runner_lines() {
   local url="$1" name="$2" id="$3"
   if [ -z "$name" ]; then
-    echo "! Runner registered, but its name could not be read from the VM: see $(runners_page "$url")"
+    hf_print "! Runner registered, but its name could not be read from the VM: see $(runners_page "$url")"
   elif [ -n "$id" ]; then
-    echo "✓ Runner registered (${name}, id ${id})"
+    hf_print "✓ Runner registered (${name}, id ${id})"
   else
-    echo "✓ Runner registered (${name})"
+    hf_print "✓ Runner registered (${name})"
   fi
   case "$WAIT_RESULT" in
     online)
       case "$WAIT_GROUP_STATE" in
-        match) echo "✓ Runner online (labels: ${WAIT_LABELS//,/ }; group ${WAIT_GROUP})" ;;
-        *) echo "✓ Runner online (labels: ${WAIT_LABELS//,/ })" ;;
+        match) hf_print "✓ Runner online (labels: ${WAIT_LABELS//,/ }; group ${WAIT_GROUP})" ;;
+        *) hf_print "✓ Runner online (labels: ${WAIT_LABELS//,/ })" ;;
       esac
       case "$WAIT_GROUP_STATE" in
-        mismatch) echo "! Runner is in the runner group ${WAIT_GROUP}, not the one asked for: check it at $(runners_page "$url")" ;;
-        unconfirmed) echo "! Its runner group could not be confirmed: check it at $(runners_page "$url")" ;;
+        mismatch) hf_print "! Runner is in the runner group ${WAIT_GROUP}, not the one asked for: check it at $(runners_page "$url")" ;;
+        unconfirmed) hf_print "! Its runner group could not be confirmed: check it at $(runners_page "$url")" ;;
       esac
       ;;
     not-online)
-      echo "! Runner not online yet (GitHub lists it as: ${WAIT_SEEN:-not listed yet}): check $(runners_page "$url") and homefield status"
+      hf_print "! Runner not online yet (GitHub lists it as: ${WAIT_SEEN:-not listed yet}): check $(runners_page "$url") and homefield status"
       ;;
     *)
-      echo "! Runner online check skipped (GitHub could not be asked): check $(runners_page "$url")"
+      hf_print "! Runner online check skipped (GitHub could not be asked): check $(runners_page "$url")"
       ;;
   esac
 }
@@ -303,41 +303,41 @@ setup_runner_lines() {
 # list that could not be read is said so, never printed as an empty one.
 setup_repositories() {
   local slug="$1" org="${1%%/*}" repos r
-  echo
-  echo "Repositories that can use this runner:"
+  hf_print ''
+  hf_print "Repositories that can use this runner:"
   case "$GROUP_STATE" in
     personal | repo)
-      echo "  ${slug} (this runner is registered to it)"
+      hf_print "  ${slug} (this runner is registered to it)"
       ;;
     narrow | created)
       if [ -z "$GROUP_ID" ]; then
-        echo "  could not be listed (the group's id is not known); see the runner group's page in ${org}'s settings"
+        hf_print "  could not be listed (the group's id is not known); see the runner group's page in ${org}'s settings"
       elif repos="$(group_repositories "$org" "$GROUP_ID" "$SETUP_GH_HOST")"; then
         if [ -z "$repos" ]; then
-          echo "  none yet: $(setup_adopt_hint) --repo <owner>/<repo> adds one"
+          hf_print "  none yet: $(setup_adopt_hint) --repo <owner>/<repo> adds one"
         else
           while IFS= read -r r; do
-            if [ -n "$r" ]; then echo "  ${r}"; fi
+            if [ -n "$r" ]; then hf_print "  ${r}"; fi
           done <<<"$repos"
         fi
       else
-        echo "  could not be listed (gh could not read the runner group's repositories); see the runner group's page in ${org}'s settings"
+        hf_print "  could not be listed (gh could not read the runner group's repositories); see the runner group's page in ${org}'s settings"
       fi
       ;;
-    default) echo "  every repository in ${org} (the Default group admits them all)" ;;
-    wide) echo "  not listed: this group admits repositories by kind, not from a list (narrow it, as warned above)" ;;
-    *) echo "  not listed: the runner group was not checked, so who can use it is unknown" ;;
+    default) hf_print "  every repository in ${org} (the Default group admits them all)" ;;
+    wide) hf_print "  not listed: this group admits repositories by kind, not from a list (narrow it, as warned above)" ;;
+    *) hf_print "  not listed: the runner group was not checked, so who can use it is unknown" ;;
   esac
 }
 
 # setup_next_steps <group> <slug>: what to do now, then who can use the runner.
 setup_next_steps() {
   local group="$1" slug="$2"
-  echo
-  echo "Next steps:"
-  echo "  1. Route a repository: homefield adopt --repo <owner>/<repo>"
-  echo "     (add --setup and it opens the pull request with the routing edits)"
-  echo "  2. See docs/adopting.md for the full guide"
+  hf_print ''
+  hf_print "Next steps:"
+  hf_print "  1. Route a repository: homefield adopt --repo <owner>/<repo>"
+  hf_print "     (add --setup and it opens the pull request with the routing edits)"
+  hf_print "  2. See docs/adopting.md for the full guide"
   group_advice "$group" "$slug" "  3. " "     "
   setup_repositories "$slug"
 }
@@ -346,7 +346,7 @@ setup_next_steps() {
 setup_summary() {
   local group="$1" url="$2" slug="${2%/}"
   slug="$(url_path "$slug")"
-  echo
+  hf_print ''
   setup_vm_lines
   setup_warm_line
   setup_group_line "$group" "$slug"
@@ -444,21 +444,21 @@ setup_route_repo() {
   rc=$?
   set -e
   [ "$rc" -eq 0 ] && return 0
-  echo
+  hf_print ''
   case "$rc" in
     "$ADOPT_EXIT_OPEN")
-      echo "The runner is set up. The routing pull request is open; adopt stopped waiting for it (what it printed above says what to run next)."
+      hf_print "The runner is set up. The routing pull request is open; adopt stopped waiting for it (what it printed above says what to run next)."
       ;;
     130 | 143)
-      echo "The runner is set up. adopt was interrupted (what it printed above says where things stand and what to run next)."
+      hf_print "The runner is set up. adopt was interrupted (what it printed above says where things stand and what to run next)."
       exit "$rc"
       ;;
     "$ADOPT_EXIT_MERGED")
-      echo "The runner is set up. The routing pull request was merged but adopt did not finish switching the repository (what it printed above says why); run: $(setup_plain_adopt "$1")"
+      hf_print "The runner is set up. The routing pull request was merged but adopt did not finish switching the repository (what it printed above says why); run: $(setup_plain_adopt "$1")"
       ;;
     *)
-      echo "The runner is set up. The routing pull request was not opened (adopt says why above)."
-      echo "To try again: $(setup_adopt_hint) ${SETUP_ROUTING_ARGS[*]}"
+      hf_print "The runner is set up. The routing pull request was not opened (adopt says why above)."
+      hf_print "To try again: $(setup_adopt_hint) ${SETUP_ROUTING_ARGS[*]}"
       ;;
   esac
 }
@@ -466,7 +466,7 @@ setup_route_repo() {
 # setup_skip_routing <owner/repo>: a declined offer, with the command for later.
 setup_skip_routing() {
   setup_routing_args "$1"
-  echo "Route it later with: $(setup_adopt_hint) ${SETUP_ROUTING_ARGS[*]}"
+  hf_print "Route it later with: $(setup_adopt_hint) ${SETUP_ROUTING_ARGS[*]}"
 }
 
 # setup_offer_routing <url>: the end of a fresh setup on a terminal. The
@@ -479,11 +479,11 @@ setup_offer_routing() {
   local slug="${1%/}" answer repo
   slug="$(url_path "$slug")"
   have_terminal || return 0
-  echo
+  hf_print ''
   if [[ "$slug" == */* ]]; then
     printf 'Open the routing pull request for %s now, and carry on once you merge it? [Y/n] ' "$slug" >&2
     if ! read -r answer; then
-      echo >&2
+      hf_print --stderr 
       answer=n
     fi
     case "$answer" in
@@ -494,7 +494,7 @@ setup_offer_routing() {
   fi
   printf 'Repository to route first (name or owner/repo; Enter to skip): ' >&2
   if ! read -r answer; then
-    echo >&2
+    hf_print --stderr 
     answer=""
   fi
   if [ -z "$answer" ]; then
@@ -506,7 +506,7 @@ setup_offer_routing() {
     *) repo="${slug}/${answer}" ;;
   esac
   if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-    echo "homefield: not a repository name or owner/repo: ${answer}; no pull request was opened" >&2
+    hf_print --stderr "homefield: not a repository name or owner/repo: ${answer}; no pull request was opened"
     setup_skip_routing "<owner>/<repo>"
     return 0
   fi
@@ -519,21 +519,21 @@ setup_offer_routing() {
 setup_upgrade_summary() {
   local name="" id=""
   { IFS= read -r name || true; IFS= read -r id || true; } < <(runner_setting agentName agentId)
-  echo
+  hf_print ''
   setup_vm_lines
   if [ -n "$name" ] && [ -n "$id" ]; then
-    echo "✓ Runner ${name} (id ${id}) was already registered: upgraded in place"
+    hf_print "✓ Runner ${name} (id ${id}) was already registered: upgraded in place"
   elif [ -n "$name" ]; then
-    echo "✓ Runner ${name} was already registered: upgraded in place"
+    hf_print "✓ Runner ${name} was already registered: upgraded in place"
   else
-    echo "✓ The runner was already registered: upgraded in place"
+    hf_print "✓ The runner was already registered: upgraded in place"
   fi
-  echo
-  echo "Next steps:"
-  echo "  1. Route a repository: homefield adopt --repo <owner>/<repo>"
-  echo "     (add --setup and it opens the pull request with the routing edits)"
-  echo "  2. See docs/adopting.md for the full guide"
-  echo "  3. homefield status shows the runner at any time"
+  hf_print ''
+  hf_print "Next steps:"
+  hf_print "  1. Route a repository: homefield adopt --repo <owner>/<repo>"
+  hf_print "     (add --setup and it opens the pull request with the routing edits)"
+  hf_print "  2. See docs/adopting.md for the full guide"
+  hf_print "  3. homefield status shows the runner at any time"
 }
 
 # cmd_setup: install's options and steps, with the stricter preflight gate and
@@ -1091,7 +1091,7 @@ cmd_install() {
     # restores on wake. A failure leaves the fallback covering stop and
     # start only; the warning names the retry.
     route_watcher_install ||
-      echo "homefield: the route watcher could not be installed; the automatic fallback covers stop and start but not sleep and wake (retry: bin/homefield upgrade --auto-route)" >&2
+      hf_print --stderr "homefield: the route watcher could not be installed; the automatic fallback covers stop and start but not sleep and wake (retry: bin/homefield upgrade --auto-route)"
   elif [ "$auto_route_set" = 1 ]; then
     # An explicit --no-auto-route takes the agent back out when no other VM
     # on this Mac wants it.
@@ -1254,10 +1254,10 @@ upgrade_single() {
           [ -n "$wh_port" ] ||
             wh_port="$(plist_env "$(webhook_plist_path)" HOMEFIELD_WEBHOOK_PORT || true)"
           webhook_agent_install "${wh_port:-8787}" refresh ||
-            echo "homefield: the webhook receiver's agent could not be refreshed; its scaler policy is stale (re-run 'homefield webhook setup --hostname <fqdn>')" >&2
+            hf_print --stderr "homefield: the webhook receiver's agent could not be refreshed; its scaler policy is stale (re-run 'homefield webhook setup --hostname <fqdn>')"
         fi
       else
-        echo "homefield: the route watcher could not be installed; the automatic fallback covers stop and start but not sleep and wake (retry: bin/homefield upgrade --auto-route)" >&2
+        hf_print --stderr "homefield: the route watcher could not be installed; the automatic fallback covers stop and start but not sleep and wake (retry: bin/homefield upgrade --auto-route)"
       fi
     else
       route_watcher_remove_if_unneeded || true

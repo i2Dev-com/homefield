@@ -188,7 +188,7 @@ route_stop_fallback() {
     return 0
   fi
   rows="$(runners_on_github "$url")" || {
-    echo "homefield: could not read the runners from GitHub; leaving the routed repositories as they are (jobs will queue while the VM is down)" >&2
+    hf_print --stderr "homefield: could not read the runners from GitHub; leaving the routed repositories as they are (jobs will queue while the VM is down)"
     return 1
   }
   # This runner's labels, from the row that matches by name. Not listed:
@@ -198,7 +198,7 @@ route_stop_fallback() {
     [ "$rname" = "$name" ] && labels="$rlabels"
   done <<<"$rows"
   if [ -z "$labels" ]; then
-    echo "homefield: ${name} is not in GitHub's runner list; leaving the routed repositories as they are" >&2
+    hf_print --stderr "homefield: ${name} is not in GitHub's runner list; leaving the routed repositories as they are"
     return 1
   fi
   # GitHub matches runner labels case-insensitively (adopt's checks do too),
@@ -298,10 +298,10 @@ route_stop_fallback() {
     if [ "$landed" = 1 ]; then
       if [ -n "$rmode" ]; then
         record_add "$(autoflip_file)" "$label" "$repo" "$host" "$revents" "$rdependabot" "$rmode" ||
-          { rc=1; echo "homefield: ${repo}: flipped to hosted but could not record it for the next start; run bin/homefield route local --repo ${repo} --label ${label} by hand" >&2; }
+          { rc=1; hf_print --stderr "homefield: ${repo}: flipped to hosted but could not record it for the next start; run bin/homefield route local --repo ${repo} --label ${label} by hand"; }
       else
         record_add "$(autoflip_file)" "$label" "$repo" "$host" ||
-          { rc=1; echo "homefield: ${repo}: flipped to hosted but could not record it for the next start; run bin/homefield route local --repo ${repo} --label ${label} by hand" >&2; }
+          { rc=1; hf_print --stderr "homefield: ${repo}: flipped to hosted but could not record it for the next start; run bin/homefield route local --repo ${repo} --label ${label} by hand"; }
       fi
       flipped=$((flipped + 1))
     fi
@@ -329,7 +329,7 @@ route_start_restore() {
   # Nothing waiting: quiet, and GitHub need not be asked.
   [ -f "$(autoflip_file)" ] || { log "no repository waiting to be routed back"; return 0; }
   rows="$(runners_on_github "$url")" || {
-    echo "homefield: could not read the runners from GitHub; the flipped repositories stay hosted until the next start" >&2
+    hf_print --stderr "homefield: could not read the runners from GitHub; the flipped repositories stay hosted until the next start"
     return 1
   }
   local labels="" rid rname rstatus rlabels
@@ -337,7 +337,7 @@ route_start_restore() {
     [ "$rname" = "$name" ] && labels="$rlabels"
   done <<<"$rows"
   if [ -z "$labels" ]; then
-    echo "homefield: ${name} is not in GitHub's runner list; the flipped repositories stay hosted until the next start" >&2
+    hf_print --stderr "homefield: ${name} is not in GitHub's runner list; the flipped repositories stay hosted until the next start"
     return 1
   fi
   labels="$(lower "$labels")"
@@ -376,7 +376,7 @@ route_start_restore() {
       if HOMEFIELD_GITHUB_HOST="$host" cmd_route local --repo "$repo" --label "$label" \
         --events "$revents" --dependabot "$rdependabot" --mode "$rmode"; then
         record_drop "$(autoflip_file)" "$repo" "$host" ||
-          { rc=1; echo "homefield: ${repo}: routed local but could not update the record; it will be routed local again on the next start" >&2; }
+          { rc=1; hf_print --stderr "homefield: ${repo}: routed local but could not update the record; it will be routed local again on the next start"; }
         restored=$((restored + 1))
       else
         rc=1
@@ -384,7 +384,7 @@ route_start_restore() {
     else
       if HOMEFIELD_GITHUB_HOST="$host" cmd_route local --repo "$repo" --label "$label" --profile unknown; then
         record_drop "$(autoflip_file)" "$repo" "$host" ||
-          { rc=1; echo "homefield: ${repo}: routed local but could not update the record; it will be routed local again on the next start" >&2; }
+          { rc=1; hf_print --stderr "homefield: ${repo}: routed local but could not update the record; it will be routed local again on the next start"; }
         restored=$((restored + 1))
       else
         rc=1
@@ -426,7 +426,7 @@ wake_wait_online() {
       waited=$((waited + 5))
     done
     if [ "$round" -lt "$rounds" ]; then
-      echo "homefield: the runner is still not online after ${wait}s (round ${round} of ${rounds}); waiting ${backoff}s and retrying" >&2
+      hf_print --stderr "homefield: the runner is still not online after ${wait}s (round ${round} of ${rounds}); waiting ${backoff}s and retrying"
       adopt_nap "$backoff"
     fi
   done
@@ -542,7 +542,7 @@ seed_routing_records() {
   local rows="" rid rname rstatus rlabels other conflict owner repo_scope
   host="$(github_host "$url")"
   scope="$(api_scope "$url" 2>/dev/null)" || {
-    echo "homefield: could not read the scope of ${url}; the routing records were not seeded (repositories already routed local are not covered by the automatic fallback until each is recorded: bin/homefield route local --repo <owner>/<repo>)" >&2
+    hf_print --stderr "homefield: could not read the scope of ${url}; the routing records were not seeded (repositories already routed local are not covered by the automatic fallback until each is recorded: bin/homefield route local --repo <owner>/<repo>)"
     return 1
   }
   # The runner list serves two purposes: deriving the routing label when
@@ -550,7 +550,7 @@ seed_routing_records() {
   # runners can take a repository's jobs. Both need it, whatever the
   # registration scope.
   rows="$(runners_on_github "$url")" || {
-    echo "homefield: could not read the runners from GitHub; the routing records were not seeded (repositories already routed local are not covered by the automatic fallback until each is recorded: bin/homefield route local --repo <owner>/<repo> --label <label>)" >&2
+    hf_print --stderr "homefield: could not read the runners from GitHub; the routing records were not seeded (repositories already routed local are not covered by the automatic fallback until each is recorded: bin/homefield route local --repo <owner>/<repo> --label <label>)"
     return 1
   }
   if [ -z "$label" ]; then
@@ -582,14 +582,14 @@ seed_routing_records() {
         repos="$(group_repositories "$org" "$gid" "$host" 2>/dev/null)" || repos=""
       fi
       if [ -z "${repos:-}" ]; then
-        echo "homefield: could not list the runner group's repositories; repositories already routed local are not covered by the automatic fallback until each is recorded: bin/homefield route local --repo <owner>/<repo>" >&2
+        hf_print --stderr "homefield: could not list the runner group's repositories; repositories already routed local are not covered by the automatic fallback until each is recorded: bin/homefield route local --repo <owner>/<repo>"
         return 1
       fi
       ;;
     repos/*)
       repos="${scope#repos/}" ;;
     *)
-      echo "homefield: unexpected scope ${scope}; the routing records were not seeded" >&2
+      hf_print --stderr "homefield: unexpected scope ${scope}; the routing records were not seeded"
       return 1 ;;
   esac
   while IFS= read -r r; do
@@ -628,14 +628,14 @@ seed_routing_records() {
     done <<<"$rows"
     if [ "$conflict" = 1 ]; then
       rc=1
-      echo "homefield: ${r}: routed local, but ${label} is not provably the only label that can serve it here; not recorded (record it by hand: bin/homefield route local --repo ${r} --label <label>)" >&2
+      hf_print --stderr "homefield: ${r}: routed local, but ${label} is not provably the only label that can serve it here; not recorded (record it by hand: bin/homefield route local --repo ${r} --label <label>)"
       continue
     fi
     if record_add "$(routing_file)" "$label" "$r" "$host"; then
       n=$((n + 1))
     else
       rc=1
-      echo "homefield: ${r}: routed local but could not record it; the automatic fallback will not cover this repo ($(routing_file))" >&2
+      hf_print --stderr "homefield: ${r}: routed local but could not record it; the automatic fallback will not cover this repo ($(routing_file))"
     fi
   done <<<"$repos"
   if [ "$n" -gt 0 ]; then

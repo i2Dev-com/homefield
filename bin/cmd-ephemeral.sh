@@ -34,7 +34,7 @@ reset_effective() {
 autostart_remember() {
   lima_autostart_registered "$INSTANCE" || return 0
   state_set autostart_restore 1 ||
-    echo "homefield: warning: could not record that VM ${INSTANCE} starts at login; if it no longer does after the reset, run limactl autostart enable ${INSTANCE}" >&2
+    hf_print --stderr "homefield: warning: could not record that VM ${INSTANCE} starts at login; if it no longer does after the reset, run limactl autostart enable ${INSTANCE}"
 }
 autostart_restore() {
   [ "$(state_get autostart_restore)" = 1 ] || return 0
@@ -42,7 +42,7 @@ autostart_restore() {
   if enable_autostart && lima_autostart_registered "$INSTANCE"; then
     state_set autostart_restore "" || true
   else
-    echo "homefield: warning: VM ${INSTANCE} started at login before the reset and does not now; the next reset tries again (or run limactl autostart enable ${INSTANCE})" >&2
+    hf_print --stderr "homefield: warning: VM ${INSTANCE} started at login before the reset and does not now; the next reset tries again (or run limactl autostart enable ${INSTANCE})"
   fi
 }
 
@@ -235,7 +235,7 @@ re_register_single() {
     # end the whole re-register --watch process — and with it every other
     # runner it watches. The refusal itself stands: no token goes into the
     # retained VM. The one-shot command exits 1 with the same message.
-    echo "homefield: re-register: ${INSTANCE} would be re-registered in place; a VM that has been registered may have run jobs (a job's leftover root process could read the token from the provisioning process), so a registration token only goes into a VM this command clones fresh from the base. Re-register with the reset on: bin/homefield re-register --reset-vm --instance ${INSTANCE} (the base install --ephemeral --reset-vm creates), or reset + install: bin/homefield reset --instance ${INSTANCE}, then bin/homefield install --ephemeral --instance ${INSTANCE} --url ${url}" >&2
+    hf_print --stderr "homefield: re-register: ${INSTANCE} would be re-registered in place; a VM that has been registered may have run jobs (a job's leftover root process could read the token from the provisioning process), so a registration token only goes into a VM this command clones fresh from the base. Re-register with the reset on: bin/homefield re-register --reset-vm --instance ${INSTANCE} (the base install --ephemeral --reset-vm creates), or reset + install: bin/homefield reset --instance ${INSTANCE}, then bin/homefield install --ephemeral --instance ${INSTANCE} --url ${url}"
     return 1
   fi
   # The clone's own _work probe is the second line: the base was cloned
@@ -279,7 +279,7 @@ re_register_single() {
   # errexit is off for the whole function, so a failed write must return,
   # not pass.
   if ! state_set ever_registered 1; then
-    echo "homefield: re-register: could not record the registration for ${INSTANCE}; no token goes into the VM (fix the state directory: \$(state_file))" >&2
+    hf_print --stderr "homefield: re-register: could not record the registration for ${INSTANCE}; no token goes into the VM (fix the state directory: \$(state_file))"
     return 1
   fi
   if ! PROVISION_CMD=re-register run_provision "RUNNER_TOKEN=${token}"$'\n' "${env[@]}"; then
@@ -375,20 +375,20 @@ cmd_re_register() {
           # recovery clone returns nonzero without dying; the next cycle
           # retries it either way.
           ( re_register_single ) ||
-            echo "homefield: warning: re-register of ${INSTANCE} failed; the next cycle retries" >&2
+            hf_print --stderr "homefield: warning: re-register of ${INSTANCE} failed; the next cycle retries"
         else
-          echo "homefield: warning: ephemeral runner ${INSTANCE} has no VM; run bin/homefield install --ephemeral to bring it back" >&2
+          hf_print --stderr "homefield: warning: ephemeral runner ${INSTANCE} has no VM; run bin/homefield install --ephemeral to bring it back"
         fi
       elif [ "$st" = "Stopped" ] && [ "$(reset_effective)" = 1 ] &&
         [ "$(state_get reset_error)" = "$RESET_ERR_LAUNCHD" ]; then
         log "ephemeral runner ${INSTANCE} was left stopped by a reset that could not finish; trying again"
         ( re_register_single ) ||
-          echo "homefield: warning: re-register of ${INSTANCE} failed; the next cycle retries" >&2
+          hf_print --stderr "homefield: warning: re-register of ${INSTANCE} failed; the next cycle retries"
       elif [ "$st" != "Running" ]; then
         # Stopped (or suspended): the guest cannot be asked whether a job is
         # running — the probe would die — and a re-register has nothing to
         # work on until the VM runs. Wait for the next cycle (#328).
-        echo "homefield: warning: ephemeral runner ${INSTANCE} is ${st}; waiting for it to run" >&2
+        hf_print --stderr "homefield: warning: ephemeral runner ${INSTANCE} is ${st}; waiting for it to run"
       else
         # job_running, not is_job_running: a VM that cannot be asked right
         # now (2) is a warning and a retry on the next cycle, not the end of
@@ -397,13 +397,13 @@ cmd_re_register() {
         jrc=0
         job_running || jrc=$?
         if [ "$jrc" -ge 2 ]; then
-          echo "homefield: warning: could not ask VM ${INSTANCE} whether a job is running; the next cycle retries" >&2
+          hf_print --stderr "homefield: warning: could not ask VM ${INSTANCE} whether a job is running; the next cycle retries"
         elif [ "$jrc" = 1 ] && ! runner_service_state; then
           log "ephemeral runner ${INSTANCE} finished a job; re-registering"
           # In a subshell for the same reason as above: a die inside (the
           # token fetch, the provisioning run) must not end the watch.
           ( re_register_single ) ||
-            echo "homefield: warning: re-register of ${INSTANCE} failed; the next cycle retries" >&2
+            hf_print --stderr "homefield: warning: re-register of ${INSTANCE} failed; the next cycle retries"
         fi
       fi
     done

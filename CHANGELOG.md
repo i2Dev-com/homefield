@@ -11,6 +11,11 @@ fail, such as a new guard in the routing expression, bumps the minor version
 
 ## Unreleased
 
+- Fixed: a command no longer stops part-way when a progress line's write is
+  interrupted (EINTR) while its output is piped (#386). Progress and warning
+  prints in the commands that change things go through one shared emitter
+  (`hf_print`) that retries the line; a failure that persists still fails the
+  command. Machine output (`status`/`diagnose --json`) is unchanged.
 - Fixed: `start` no longer reports `taking jobs: no` for a runner that connects
   a few seconds after its VM boots (#384). It now waits up to 60 seconds for the
   runner of a VM it had to boot. On an `--auto-route` VM the early answer also

@@ -22,12 +22,12 @@ UPD_UPGRADED=()
 update_cleanup() {
   if [ -n "$UPD_WORK" ] && [ -d "$UPD_WORK" ]; then
     if [ "$UPD_SWAPPED" = 1 ] && [ -d "$UPD_WORK/backup" ]; then
-      echo "homefield: update interrupted; restoring previous copy from ${UPD_WORK}/backup" >&2
+      hf_print --stderr "homefield: update interrupted; restoring previous copy from ${UPD_WORK}/backup"
       if [ -e "$ROOT" ]; then
         mv "$ROOT" "$UPD_WORK/failed" 2>/dev/null || true
       fi
       if ! mv "$UPD_WORK/backup" "$ROOT" 2>/dev/null; then
-        echo "homefield: could not restore ${ROOT}; backup preserved at ${UPD_WORK}/backup" >&2
+        hf_print --stderr "homefield: could not restore ${ROOT}; backup preserved at ${UPD_WORK}/backup"
         scale_tick_lock_release || true
         return 0
       fi
@@ -85,7 +85,7 @@ update_daemons_reload() {
     if launch_agent_load "$plist"; then
       log "reloaded the ${label} LaunchAgent"
     else
-      echo "homefield: update: could not reload the ${label} LaunchAgent; it keeps the pre-update code until its next restart" >&2
+      hf_print --stderr "homefield: update: could not reload the ${label} LaunchAgent; it keeps the pre-update code until its next restart"
     fi
   done
 }
@@ -380,7 +380,7 @@ update_rollback() {
   for vm in ${UPD_UPGRADED[@]+"${UPD_UPGRADED[@]}"}; do
     log "update: restoring VM ${vm} to ${UPD_REF}"
     if ! "${BASH:-bash}" "$ROOT/bin/homefield" ${COLOR_ARG:+"$COLOR_ARG"} --instance "$vm" upgrade </dev/null; then
-      echo "homefield: update: could not restore VM ${vm} to ${UPD_REF}; it stays on the newer commit — run bin/homefield --instance ${vm} upgrade when it is idle" >&2
+      hf_print --stderr "homefield: update: could not restore VM ${vm} to ${UPD_REF}; it stays on the newer commit — run bin/homefield --instance ${vm} upgrade when it is idle"
       restore_rc=1
     fi
   done
@@ -507,19 +507,19 @@ update_catch_up() {
     # Kept by uninstall --keep-vm: upgrade has nothing to do there.
     [ "$reg" != 1 ] || continue
     if [ -z "$st" ] || [ "$job" -ge 2 ] || [ "$reg" -ge 2 ]; then
-      echo "homefield: auto-update: could not ask VM ${vm} whether it is idle; it stays behind for now" >&2
+      hf_print --stderr "homefield: auto-update: could not ask VM ${vm} whether it is idle; it stays behind for now"
     elif [ "$st" != Running ] || [ "$job" = 0 ]; then
       if catch_up_mark; then
         log "auto-update: VM ${vm} is behind and $([ "$st" = Running ] && echo busy || echo "$st"); it is upgraded when it is next up and idle, or run bin/homefield upgrade --instance ${vm}"
       else
-        echo "homefield: auto-update: could not write $(catch_up_file); upgrade VM ${vm} by hand" >&2
+        hf_print --stderr "homefield: auto-update: could not write $(catch_up_file); upgrade VM ${vm} by hand"
         rc=1
       fi
     else
       rm -f "$(catch_up_file)"
       log "auto-update: VM ${vm} is behind; upgrading it"
       if ! "${BASH:-bash}" "$ROOT/bin/homefield" ${COLOR_ARG:+"$COLOR_ARG"} --instance "$vm" upgrade </dev/null; then
-        echo "homefield: auto-update: could not upgrade VM ${vm} (log above); the next run tries again" >&2
+        hf_print --stderr "homefield: auto-update: could not upgrade VM ${vm} (log above); the next run tries again"
         rc=1
       fi
     fi

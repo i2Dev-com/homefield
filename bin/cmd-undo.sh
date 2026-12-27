@@ -65,8 +65,8 @@ deregister_restore_script() {
 # success.
 deregister_runner() {
   local url="$1" id="$2" on="$3" stage scope host
-  echo "homefield: switch every repository that routes to this runner to hosted first:" >&2
-  echo "homefield:   gh variable set CI_RUNNER --repo <owner>/<repo> --body hosted" >&2
+  hf_print --stderr "homefield: switch every repository that routes to this runner to hosted first:"
+  hf_print --stderr "homefield:   gh variable set CI_RUNNER --repo <owner>/<repo> --body hosted"
   # The VM is registered now (both callers checked is_registered), so it has
   # been registered — the token guard's record goes in before the local
   # registration is removed. This is what covers a VM installed before the
@@ -134,7 +134,7 @@ deregister_runner() {
         guest_unstage "$stage"
         die "could not deregister runner ${id} from ${url}; the VM's registration is restored and the service is running again, so the runner still takes jobs — fix the cause (network, gh authorization) and run this again"
       fi
-      echo "homefield: the backup is kept in the VM at ${RS_BACKUP} (root-only); restore it by hand or delete the VM: limactl delete --force ${INSTANCE}" >&2
+      hf_print --stderr "homefield: the backup is kept in the VM at ${RS_BACKUP} (root-only); restore it by hand or delete the VM: limactl delete --force ${INSTANCE}"
       die "could not deregister runner ${id} from ${url}; the VM's registration could not be restored, so the runner is registered on GitHub but offline — restore the backup named above by hand, or delete the VM: limactl delete --force ${INSTANCE}"
     fi
     guest_unstage "$stage"
@@ -150,7 +150,7 @@ deregister_runner() {
 delete_vm() {
   limactl autostart disable "$INSTANCE" >/dev/null 2>&1 || limactl start-at-login --enabled=false "$INSTANCE" >/dev/null 2>&1 || true
   if ! lima_autostart_unload "$INSTANCE"; then
-    echo "homefield: launchd still runs VM ${INSTANCE} and would restart it during the delete, so it was not deleted" >&2
+    hf_print --stderr "homefield: launchd still runs VM ${INSTANCE} and would restart it during the delete, so it was not deleted"
     delete_vm_by_hand
     return 1
   fi
@@ -177,10 +177,10 @@ delete_vm_by_hand() {
   [ -z "${LIMA_HOME:-}" ] || lima="$(printf 'LIMA_HOME=%q ' "$LIMA_HOME")"
   tool="$lima"
   [ -z "${HOMEFIELD_STATE_DIR:-}" ] || tool="${lima}$(printf 'HOMEFIELD_STATE_DIR=%q ' "$HOMEFIELD_STATE_DIR")"
-  echo "homefield: to finish by hand, run:" >&2
+  hf_print --stderr "homefield: to finish by hand, run:"
   if lima_autostart_loaded "$INSTANCE"; then
-    echo "  launchctl bootout ${job}" >&2
-    echo "  launchctl print ${job}   # go on only when this finds no service" >&2
+    hf_print --stderr "  launchctl bootout ${job}"
+    hf_print --stderr "  launchctl print ${job}   # go on only when this finds no service"
   fi
   if [ -d "$dir" ] && [ ! -e "$dir/lima.yaml" ]; then
     printf '  rm -rf %q   # limactl cannot delete it: its lima.yaml is gone\n' "$dir" >&2
@@ -188,9 +188,9 @@ delete_vm_by_hand() {
       printf '  rm -f %q\n' "$plist" >&2
     fi
   else
-    echo "  ${lima}limactl delete --force ${INSTANCE}" >&2
+    hf_print --stderr "  ${lima}limactl delete --force ${INSTANCE}"
   fi
-  echo "  ${tool}homefield reset --instance ${INSTANCE}" >&2
+  hf_print --stderr "  ${tool}homefield reset --instance ${INSTANCE}"
 }
 
 # delete_reset_base: delete the instance's reset base VM, when there is one.
@@ -250,7 +250,7 @@ cmd_uninstall() {
   # failed uninstall: the runner is gone either way, and the hand command names
   # what is left.
   delete_reset_base ||
-    echo "homefield: warning: could not delete the reset base VM ${INSTANCE}-base; delete it by hand: limactl delete --force ${INSTANCE}-base" >&2
+    hf_print --stderr "homefield: warning: could not delete the reset base VM ${INSTANCE}-base; delete it by hand: limactl delete --force ${INSTANCE}-base"
   # the scaler's per-Mac records name this VM, and its dark line is a wake
   # request: prune them, or a dark line would keep the route watcher agent
   # installed (route_watcher_needed counts it) and a tick would wake a VM
@@ -260,15 +260,15 @@ cmd_uninstall() {
   prune_rc=0
   scale_records_prune "$INSTANCE" || prune_rc=$?
   if [ "$prune_rc" = 2 ]; then
-    echo "homefield: warning: a fleet watch tick holds the scale lock; ${INSTANCE}'s scaler records were not pruned — run homefield fleet watch --max-ticks 1 when it is done, or remove its lines from scale, scale-primaries and scale-dark by hand" >&2
+    hf_print --stderr "homefield: warning: a fleet watch tick holds the scale lock; ${INSTANCE}'s scaler records were not pruned — run homefield fleet watch --max-ticks 1 when it is done, or remove its lines from scale, scale-primaries and scale-dark by hand"
   elif [ "$prune_rc" != 0 ]; then
-    echo "homefield: warning: could not prune ${INSTANCE} from the scaler records in $(route_watcher_dir); remove its lines from scale, scale-primaries and scale-dark by hand" >&2
+    hf_print --stderr "homefield: warning: could not prune ${INSTANCE} from the scaler records in $(route_watcher_dir); remove its lines from scale, scale-primaries and scale-dark by hand"
   fi
   # The sleep/wake agent is per-Mac: with this VM gone (its state file
   # outlives it — reset, not uninstall, removes that), take the agent out
   # when no remaining VM wants it. This VM's own state does not count.
   route_watcher_remove_if_unneeded "$INSTANCE" ||
-    echo "homefield: warning: could not remove the route watcher LaunchAgent; remove it by hand (launchctl unload -w $(route_watcher_plist_path))" >&2
+    hf_print --stderr "homefield: warning: could not remove the route watcher LaunchAgent; remove it by hand (launchctl unload -w $(route_watcher_plist_path))"
 }
 
 # The runner as the VM says, set by reset_inspect: R_REG 1 when registered,
@@ -511,8 +511,8 @@ reset_plan() {
     plan+=("remove the tool in ${RESET_TOOL_DIR}, shared by every instance on this Mac")
   fi
   if [ "${#plan[@]}" -gt 0 ]; then
-    echo "Reset of ${INSTANCE} will:"
-    for line in "${plan[@]}"; do echo "  - ${line}"; done
+    hf_print "Reset of ${INSTANCE} will:"
+    for line in "${plan[@]}"; do hf_print "  - ${line}"; done
     confirm_reset
   fi
 }
@@ -772,8 +772,8 @@ cmd_reset() {
   if [ "${#REPORT[@]}" -eq 0 ]; then
     log "nothing to reset for ${INSTANCE}: no VM and no runner group it created"
   else
-    echo "Reset of ${INSTANCE}:"
-    for line in "${REPORT[@]}"; do echo "  - ${line}"; done
+    hf_print "Reset of ${INSTANCE}:"
+    for line in "${REPORT[@]}"; do hf_print "  - ${line}"; done
   fi
   if [ "$RESET_REMOVE_TOOL" = 1 ]; then exit "$RESET_RC"; fi
   return "$RESET_RC"
