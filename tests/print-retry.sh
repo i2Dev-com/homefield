@@ -49,6 +49,7 @@ record "die: prints the message" "yes" "$(has "$err" 'homefield: stopped here')"
 # The shadow fails every attempt, so hf_print must give up after three.
 rcfile="$(mktemp)"
 (
+  # shellcheck disable=SC2329 # the shadow is invoked indirectly, by hf_print
   printf() { return 1; }
   hf_print gone
   builtin printf '%s' "$?" > "$rcfile"
@@ -58,19 +59,22 @@ record "hf_print: a failure that persists still fails" "nonzero" "$(nonzero "$rc
 
 # The transient case: two failed writes, then a good one, must print the
 # line and succeed — the EINTR shape. The shadow counts its attempts.
-out="$((
+outfile="$(mktemp)"; attempts_file="$(mktemp)"
+# shellcheck disable=SC2329 # the shadow is invoked indirectly, by hf_print
+(
   n=0
   printf() { n=$((n + 1)); [ "$n" -le 2 ] && return 1; builtin printf '%s\n' "${@:2}"; }
   hf_print flaky-line
-  builtin printf 'attempts=%s\n' "$n" >&2
-) 2>/tmp/hf-print-attempts)"; rc=$?
-record "hf_print: a write that recovers on retry prints the line" "flaky-line" "$out"
+  builtin printf 'attempts=%s\n' "$n" > "$attempts_file"
+) > "$outfile" 2>&1; rc=$?
+record "hf_print: a write that recovers on retry prints the line" "flaky-line" "$(cat "$outfile")"
 record "hf_print: a write that recovers exits 0" "0" "$rc"
-record "hf_print: it retried until the write landed" "attempts=3" "$(cat /tmp/hf-print-attempts)"
-rm -f /tmp/hf-print-attempts
+record "hf_print: it retried until the write landed" "attempts=3" "$(cat "$attempts_file")"
+rm -f "$outfile" "$attempts_file"
 
 # Under set -e, a persistent failure still ends the caller (the retry must
 # not swallow a real write error); a successful print lets it carry on.
+# shellcheck disable=SC2329 # the shadow is invoked indirectly, by hf_print
 (
   set -e
   printf() { return 1; }
