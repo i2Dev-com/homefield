@@ -32,6 +32,7 @@ bash tests/preflight.sh            # `bin/homefield preflight`, the pre-install 
 bash tests/preset.sh               # `--preset`: shipped sets, merges, hook copies, refusals
 bash tests/guest-scripts.sh        # the vm/guest helpers against fakes
 bash tests/help.sh                 # the help surfaces: `--help`, `help`, `help <command>`
+bash tests/print-retry.sh          # hf_print: progress prints retry an interrupted write, persistent failures still fail
 bash tests/parser-parity.sh        # tools/adopt.py and routing_guard.py read a workflow the same
 bash tests/lock.sh                 # the per-Mac locks: owners, take-over, release
 bash tests/runner-name.sh          # RUNNER_NAME and RUNNER_GROUP validation

@@ -59,10 +59,38 @@ color_wrap() { # color_wrap <code> <text>: <text> wrapped in <code>, or bare
   fi
 }
 
-log() { echo "homefield: $*"; }
+# hf_print [--stderr] <text...>: one progress/warning line, retried.
+# A builtin echo/printf writing to a pipe can fail with "write error:
+# Interrupted system call" on macOS's bash 3.2, when a child exits mid-write;
+# under set -e that ends the whole command, part-way through a mutation.
+# Retrying the same line absorbs the transient case. A failure that persists
+# (broken pipe, full disk) still returns 1, so the caller stops as before,
+# and only the last attempt's error is shown. Progress only: never machine
+# output (status/diagnose --json), where a partial write must fail, and never
+# a value a caller captures. A duplicate line after a partial write is the
+# price of not aborting; it is harmless on a progress line.
+hf_print() {
+  local to_stderr=0 attempt
+  [ "${1:-}" = --stderr ] && { to_stderr=1; shift; }
+  for attempt in 1 2 3; do
+    if [ "$to_stderr" = 1 ]; then
+      if [ "$attempt" = 3 ]; then
+        printf '%s\n' "$*" >&2 || return 1
+      elif printf '%s\n' "$*" >&2 2>/dev/null; then
+        return 0
+      fi
+    elif [ "$attempt" = 3 ]; then
+      printf '%s\n' "$*" || return 1
+    elif printf '%s\n' "$*" 2>/dev/null; then
+      return 0
+    fi
+  done
+}
+
+log() { hf_print "homefield: $*"; }
 
 die() {
-  echo "homefield: $(color_wrap 3 "$*")" >&2
+  hf_print --stderr "homefield: $(color_wrap 3 "$*")" || true
   exit 1
 }
 

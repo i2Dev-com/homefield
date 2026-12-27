@@ -512,11 +512,11 @@ route_watcher_needed() {
 route_watcher_install() {
   local plist dir state_dir log
   command -v python3 >/dev/null 2>&1 || {
-    echo "homefield: the route watcher needs python3 (its power-event helper); install it (xcode-select --install, or brew install python3) and run bin/homefield upgrade --auto-route" >&2
+    hf_print --stderr "homefield: the route watcher needs python3 (its power-event helper); install it (xcode-select --install, or brew install python3) and run bin/homefield upgrade --auto-route"
     return 1
   }
   command -v launchctl >/dev/null 2>&1 || {
-    echo "homefield: launchctl is required to install the route watcher" >&2
+    hf_print --stderr "homefield: launchctl is required to install the route watcher"
     return 1
   }
   plist="$(route_watcher_plist_path)"
@@ -534,7 +534,7 @@ route_watcher_install() {
     return 0
   fi
   mkdir -p "$dir" "$state_dir" || {
-    echo "homefield: could not create ${dir} or ${state_dir}; the route watcher was not installed" >&2
+    hf_print --stderr "homefield: could not create ${dir} or ${state_dir}; the route watcher was not installed"
     return 1
   }
   # launchd does not inherit a shell's environment: every variable the helper
@@ -549,11 +549,11 @@ route_watcher_install() {
   agent_env_from_shell_or_plist "$plist" HOMEFIELD_WATCH_SLEEP_BUDGET \
     HOMEFIELD_WATCH_WAKE_BUDGET HOMEFIELD_WATCH_KEEP_AWAKE $TICK_ENV_VARS || return 1
   launch_agent_write_python "$plist" com.homefield.route-watcher "$log" "$ROOT/bin/route-watcher.py" || {
-    echo "homefield: could not write ${plist}; the route watcher was not installed" >&2
+    hf_print --stderr "homefield: could not write ${plist}; the route watcher was not installed"
     return 1
   }
   launch_agent_load "$plist" || {
-    echo "homefield: could not load the route watcher LaunchAgent ${plist}" >&2
+    hf_print --stderr "homefield: could not load the route watcher LaunchAgent ${plist}"
     return 1
   }
   log "installed the route watcher (${plist})"
@@ -564,7 +564,7 @@ route_watcher_remove() {
   plist="$(route_watcher_plist_path)"
   [ -f "$plist" ] || return 0
   launch_agent_unload "$plist"
-  rm -f "$plist" || { echo "homefield: could not remove ${plist}" >&2; return 1; }
+  rm -f "$plist" || { hf_print --stderr "homefield: could not remove ${plist}"; return 1; }
   log "removed the route watcher (${plist})"
   return 0
 }
@@ -621,7 +621,7 @@ route_watch_collect_runners() {
   saved="$INSTANCE"
   SLEEP_RUNNING=""
   if ! list="$(vm_instances)"; then
-    echo "homefield: could not list the VMs; the routed repositories stay as they are" >&2
+    hf_print --stderr "homefield: could not list the VMs; the routed repositories stay as they are"
     return 1
   fi
   while IFS= read -r name; do
@@ -630,7 +630,7 @@ route_watch_collect_runners() {
     status=""
     status="$(vm_status_of "$name")" || status=""
     if [ -z "$status" ]; then
-      echo "homefield: could not ask Lima about VM ${name}; the routed repositories stay as they are (fail safe)" >&2
+      hf_print --stderr "homefield: could not ask Lima about VM ${name}; the routed repositories stay as they are (fail safe)"
       INSTANCE="$saved"
       return 1
     fi
@@ -644,7 +644,7 @@ route_watch_collect_runners() {
   # The record goes to disk here, before any guest is contacted: this is
   # the last point at which a later hang cannot erase it.
   if ! route_watcher_sleep_running_store; then
-    echo "homefield: could not write $(route_watcher_sleep_running_file); the wake side will not start VMs it cannot prove were running" >&2
+    hf_print --stderr "homefield: could not write $(route_watcher_sleep_running_file); the wake side will not start VMs it cannot prove were running"
   fi
   ROUTE_EXCLUDE_RUNNERS=""
   while IFS= read -r name; do
@@ -652,7 +652,7 @@ route_watch_collect_runners() {
     INSTANCE="$name"
     load_runner_settings
     if [ -z "$RS_NAME" ] || [ -z "$RS_URL" ]; then
-      echo "homefield: could not read VM ${name}'s runner identity; the routed repositories stay as they are (fail safe: a runner that may still be online must not lose its jobs)" >&2
+      hf_print --stderr "homefield: could not read VM ${name}'s runner identity; the routed repositories stay as they are (fail safe: a runner that may still be online must not lose its jobs)"
       identity_failed=1
       continue
     fi
@@ -698,13 +698,13 @@ route_watch_sleep_single() {
       return 0
       ;;
     2)
-      echo "homefield: VM ${INSTANCE}: could not ask whether a job is running; not switching its repositories to hosted (fail safe)" >&2
+      hf_print --stderr "homefield: VM ${INSTANCE}: could not ask whether a job is running; not switching its repositories to hosted (fail safe)"
       return 1
       ;;
   esac
   load_runner_settings
   if [ -z "$RS_NAME" ] || [ -z "$RS_URL" ]; then
-    echo "homefield: could not read VM ${INSTANCE}'s runner identity; its routed repositories stay as they are" >&2
+    hf_print --stderr "homefield: could not read VM ${INSTANCE}'s runner identity; its routed repositories stay as they are"
     return 1
   fi
   log "VM ${INSTANCE}: the Mac is going to sleep; switching its routed repositories to hosted"
@@ -756,7 +756,7 @@ route_watch_wake_single() {
     fi
     log "VM ${INSTANCE}: starting it (it was running when the Mac slept)"
     limactl start --tty=false "$INSTANCE" </dev/null ||
-      { echo "homefield: could not start VM ${INSTANCE}; its flipped repositories stay hosted until the next start" >&2; return 1; }
+      { hf_print --stderr "homefield: could not start VM ${INSTANCE}; its flipped repositories stay hosted until the next start"; return 1; }
   fi
   # The VM is up: its line in the sleep record goes, so a wake that runs
   # again before the next sleep — a LaunchAgent restart — does not start a
@@ -767,11 +767,11 @@ route_watch_wake_single() {
   case "$ready" in
     0) ;;
     2)
-      echo "homefield: could not read VM ${INSTANCE}'s runner identity; its flipped repositories stay hosted until the next start" >&2
+      hf_print --stderr "homefield: could not read VM ${INSTANCE}'s runner identity; its flipped repositories stay hosted until the next start"
       return 1
       ;;
     *)
-      echo "homefield: VM ${INSTANCE}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))" >&2
+      hf_print --stderr "homefield: VM ${INSTANCE}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start (log: $(route_watcher_log_file))"
       return 1
       ;;
   esac

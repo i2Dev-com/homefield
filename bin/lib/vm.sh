@@ -470,7 +470,7 @@ loopback_listen() {
   LB_TOKENFILE="$(mktemp)" || LB_TOKENFILE=""
   if [ -z "$LB_TOKENFILE" ]; then
     LOOPBACK_STATE="skipped"
-    echo "homefield: warning: #18 probe skipped (no temp file for the port token); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+    hf_print --stderr "homefield: warning: #18 probe skipped (no temp file for the port token); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     return 1
   fi
   printf '%s' "$LB_TOKEN" >"$LB_TOKENFILE"
@@ -481,7 +481,7 @@ loopback_listen() {
   if [ -z "$LB_ERRFILE" ]; then
     rm -f "$LB_TOKENFILE"
     LOOPBACK_STATE="skipped"
-    echo "homefield: warning: #18 probe skipped (no temp file for the listener's report); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+    hf_print --stderr "homefield: warning: #18 probe skipped (no temp file for the listener's report); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     return 1
   fi
   nc -k -l 127.0.0.1 "$port" <"$LB_TOKENFILE" >"$LB_ERRFILE" 2>&1 &
@@ -521,16 +521,16 @@ loopback_listen() {
     loopback_cleanup "$LB_LISTENER" "$LB_TOKENFILE" "$LB_ERRFILE"
     if [ -n "$got" ]; then
       LOOPBACK_STATE="skipped"
-      echo "homefield: warning: #18 probe skipped (127.0.0.1:${port} answered, but not with the token: another service holds the port); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+      hf_print --stderr "homefield: warning: #18 probe skipped (127.0.0.1:${port} answered, but not with the token: another service holds the port); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     elif [ "$no_k" = 1 ]; then
       LOOPBACK_STATE="not-verified"
-      echo "homefield: warning: #18 probe not verified (nc does not support -k); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+      hf_print --stderr "homefield: warning: #18 probe not verified (nc does not support -k); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     elif [ "$bind_lost" = 1 ]; then
       LOOPBACK_STATE="skipped"
-      echo "homefield: warning: #18 probe skipped (127.0.0.1:${port} was already taken: the probe's listener could not bind it); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+      hf_print --stderr "homefield: warning: #18 probe skipped (127.0.0.1:${port} was already taken: the probe's listener could not bind it); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     else
       LOOPBACK_STATE="skipped"
-      echo "homefield: warning: #18 probe skipped (nothing answered on 127.0.0.1:${port}; is the port in use?); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+      hf_print --stderr "homefield: warning: #18 probe skipped (nothing answered on 127.0.0.1:${port}; is the port in use?); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     fi
     return 1
   fi
@@ -550,7 +550,7 @@ loopback_listen() {
   if [ "$ok" != 1 ]; then
     LOOPBACK_STATE="not-verified"
     loopback_cleanup "$LB_LISTENER" "$LB_TOKENFILE" ""
-    echo "homefield: warning: #18 probe not verified (the nc listener died after one connection; does it support -k?); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+    hf_print --stderr "homefield: warning: #18 probe not verified (the nc listener died after one connection; does it support -k?); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     return 1
   fi
   return 0
@@ -578,7 +578,7 @@ loopback_interpret() {
         # boundary.
         die "VM ${INSTANCE} reaches the Mac's loopback through host.lima.internal although its config sets networkOpts.hostLoopback: false. If the VM has been running since before Lima was upgraded, its gateway is the old one: stop it, start it, and run this again (the mapping is applied at VM start). If it still reaches the loopback after that the boundary is broken — nothing was registered, but a fresh install leaves the VM (and possibly the runner group) behind: docs/runbook.md, Host loopback exposure"
       fi
-      echo "homefield: warning: #18: jobs in VM ${INSTANCE} can reach the Mac's loopback; its stored config does not show networkOpts.hostLoopback: false (absent, or unreadable): recreate the VM, or stop it and add the setting with limactl edit (docs/runbook.md, Host loopback exposure)" >&2
+      hf_print --stderr "homefield: warning: #18: jobs in VM ${INSTANCE} can reach the Mac's loopback; its stored config does not show networkOpts.hostLoopback: false (absent, or unreadable): recreate the VM, or stop it and add the setting with limactl edit (docs/runbook.md, Host loopback exposure)"
       ;;
     closed-1|closed-124)
       LOOPBACK_STATE="verified"
@@ -586,7 +586,7 @@ loopback_interpret() {
       ;;
     *)
       LOOPBACK_STATE="not-verified"
-      echo "homefield: warning: #18 probe got no clear answer from VM ${INSTANCE} (answer: ${answer:-none}); assume it can reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+      hf_print --stderr "homefield: warning: #18 probe got no clear answer from VM ${INSTANCE} (answer: ${answer:-none}); assume it can reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
       ;;
   esac
 }
@@ -610,7 +610,7 @@ verify_loopback() {
   local answer
   LOOPBACK_STATE="not-verified"
   if ! command -v nc >/dev/null 2>&1; then
-    echo "homefield: warning: #18 probe skipped (no nc on PATH); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+    hf_print --stderr "homefield: warning: #18 probe skipped (no nc on PATH); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
     loopback_record_verdict
     return 0
   fi
@@ -632,7 +632,7 @@ verify_loopback() {
       if ! nc -w 2 127.0.0.1 "$LB_PORT" >/dev/null 2>&1; then
         LOOPBACK_STATE="not-verified"
         loopback_cleanup "$LB_LISTENER" "$LB_TOKENFILE" ""
-        echo "homefield: warning: #18 probe not verified (the nc listener died before the guest check finished; does it support -k?); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)" >&2
+        hf_print --stderr "homefield: warning: #18 probe not verified (the nc listener died before the guest check finished; does it support -k?); assume the guest can still reach the Mac's loopback (docs/runbook.md, Host loopback exposure)"
         loopback_record_verdict
         return 0
       fi
@@ -804,9 +804,9 @@ stop_runner() {
 restart_runner_on_failure() {
   local rc=$?
   if [ "$rc" -ne 0 ] && [ -n "$stopped_unit" ]; then
-    echo "homefield: failed; starting ${stopped_unit} again" >&2
+    hf_print --stderr "homefield: failed; starting ${stopped_unit} again"
     guest sudo systemctl start "$stopped_unit" ||
-      echo "homefield: could not start ${stopped_unit}; check bin/homefield status" >&2
+      hf_print --stderr "homefield: could not start ${stopped_unit}; check bin/homefield status"
   fi
   # deregister_runner's staging directory (#185): a failure past the copy
   # exits through this trap, so the cleanup rides on it. Empty for every

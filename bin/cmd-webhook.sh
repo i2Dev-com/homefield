@@ -218,18 +218,18 @@ webhook_setup() {
 webhook_agent_install() {
   local port="${1:-8787}" refresh="${2:-}" plist dir log
   command -v launchctl >/dev/null 2>&1 || {
-    echo "homefield: launchctl is required to install the webhook receiver" >&2
+    hf_print --stderr "homefield: launchctl is required to install the webhook receiver"
     return 1
   }
   command -v python3 >/dev/null 2>&1 || {
-    echo "homefield: the webhook receiver needs python3; install it (xcode-select --install) and re-run webhook setup" >&2
+    hf_print --stderr "homefield: the webhook receiver needs python3; install it (xcode-select --install) and re-run webhook setup"
     return 1
   }
   plist="$(webhook_plist_path)"
   dir="$(dirname "$plist")"
   log="$(webhook_log_file)"
   mkdir -p "$dir" "$(webhook_dir)" || {
-    echo "homefield: could not create ${dir} or $(webhook_dir); the receiver was not installed" >&2
+    hf_print --stderr "homefield: could not create ${dir} or $(webhook_dir); the receiver was not installed"
     return 1
   }
   agent_env_reset
@@ -278,11 +278,11 @@ webhook_agent_install() {
     agent_env_add "$env_var" "$env_val"
   done
   launch_agent_write_python "$plist" com.homefield.webhook "$log" "$ROOT/bin/webhook-receiver.py" || {
-    echo "homefield: could not write ${plist}; the receiver was not installed" >&2
+    hf_print --stderr "homefield: could not write ${plist}; the receiver was not installed"
     return 1
   }
   launch_agent_load "$plist" || {
-    echo "homefield: could not load the webhook receiver LaunchAgent ${plist}" >&2
+    hf_print --stderr "homefield: could not load the webhook receiver LaunchAgent ${plist}"
     return 1
   }
   log "installed the webhook receiver (${plist}, port ${port})"
