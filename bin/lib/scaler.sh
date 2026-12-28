@@ -965,13 +965,13 @@ preset_hooks_of() {
 scale_grow() {
   local label="$1" host="$2" repo="$3" wait="$4" now="$5"
   if route_watcher_is_running; then
-    echo "homefield: fleet watch: the sleep/wake watcher is running; not scaling (one owner per VM at a time)" >&2
+    hf_print --stderr "homefield: fleet watch: the sleep/wake watcher is running; not scaling (one owner per VM at a time)"
     return 1
   fi
   local found=0
   scale_find_primary "$label" "$host" "$repo" || found=$?
   if [ "$found" = 2 ]; then
-    echo "homefield: fleet watch: could not read the runner that serves ${label} from GitHub; not scaling (fail safe)" >&2
+    hf_print --stderr "homefield: fleet watch: could not read the runner that serves ${label} from GitHub; not scaling (fail safe)"
     return 1
   fi
   if [ "$found" = 1 ]; then
@@ -1007,21 +1007,21 @@ scale_grow() {
       SCALE_STARTED=1
       SCALE_BUSY[i]="$now"
       scale_record_write ||
-        echo "homefield: fleet watch: started ${SCALE_NAME[i]} but could not record it; it will be recorded again on the next demand ($(scale_file))" >&2
+        hf_print --stderr "homefield: fleet watch: started ${SCALE_NAME[i]} but could not record it; it will be recorded again on the next demand ($(scale_file))"
       if [ "$online" = 0 ]; then
         INSTANCE="${SCALE_NAME[i]}"
         wake_runner_ready && online=1
         INSTANCE="$saved"
       fi
       if [ "$online" = 0 ]; then
-        echo "homefield: fleet watch: secondary ${SCALE_NAME[i]} is up but its runner did not come online (log above); it takes no jobs" >&2
+        hf_print --stderr "homefield: fleet watch: secondary ${SCALE_NAME[i]} is up but its runner did not come online (log above); it takes no jobs"
         return 1
       fi
       log "fleet watch: started secondary ${SCALE_NAME[i]} for the queued ${label} jobs (waiting ${wait}s)"
       SCALE_ACTION="started ${SCALE_NAME[i]}"
       return 0
     fi
-    echo "homefield: fleet watch: could not start secondary ${SCALE_NAME[i]} (log above); it stays stopped" >&2
+    hf_print --stderr "homefield: fleet watch: could not start secondary ${SCALE_NAME[i]} (log above); it stays stopped"
     return 1
   done
 
@@ -1143,7 +1143,7 @@ scale_grow() {
   local macname=""
   macname="$(scutil --get LocalHostName 2>/dev/null)" || macname=""
   if [ -z "$macname" ]; then
-    echo "homefield: fleet watch: could not read this Mac's name (scutil --get LocalHostName) to check the runner name; not creating" >&2
+    hf_print --stderr "homefield: fleet watch: could not read this Mac's name (scutil --get LocalHostName) to check the runner name; not creating"
     return 1
   fi
   cand="$base"
@@ -1164,7 +1164,7 @@ scale_grow() {
     cand="${base}${n}"
     n=$((n + 1))
     if [ "$n" -gt 100 ]; then
-      echo "homefield: fleet watch: no free secondary name under ${base}; not creating" >&2
+      hf_print --stderr "homefield: fleet watch: no free secondary name under ${base}; not creating"
       return 1
     fi
   done
@@ -1188,7 +1188,7 @@ scale_grow() {
   fi
   argv+=(--cpus "$PRIMARY_CPUS" --memory "$PRIMARY_MEM_GIB")
   if ! scale_exec ${argv[@]+"${argv[@]}"}; then
-    echo "homefield: fleet watch: creating ${cand} failed; remove the half-made VM with bin/homefield reset --instance ${cand} (the next demand tries again)" >&2
+    hf_print --stderr "homefield: fleet watch: creating ${cand} failed; remove the half-made VM with bin/homefield reset --instance ${cand} (the next demand tries again)"
     return 1
   fi
   SCALE_NAME+=("$cand")
@@ -1198,7 +1198,7 @@ scale_grow() {
   SCALE_GROUP+=("$PRIMARY_GROUP")
   SCALE_BUSY+=("$now")
   scale_record_write ||
-    echo "homefield: fleet watch: created ${cand} but could not record it; delete it by hand or the next demand creates another ($(scale_file))" >&2
+    hf_print --stderr "homefield: fleet watch: created ${cand} but could not record it; delete it by hand or the next demand creates another ($(scale_file))"
   SCALE_ACTION="created ${cand}"
   return 0
 }
@@ -1304,7 +1304,7 @@ scale_wake() {
       WAKE_URGENT+=(0)
     done
   else
-    echo "homefield: fleet watch: could not read the queued runs from GitHub; not waking a dark fleet (fail safe)" >&2
+    hf_print --stderr "homefield: fleet watch: could not read the queued runs from GitHub; not waking a dark fleet (fail safe)"
     return 1
   fi
   if [ -f "$(autoflip_file)" ]; then
@@ -1319,12 +1319,12 @@ scale_wake() {
       # one and every active run counts (#315).
       if [ -n "$mode" ]; then
         since="$(hosted_activity_since "$repo" "$host" "$events" "$dependabot" "$mode")" || {
-          echo "homefield: fleet watch: could not read the runs of ${repo}; not waking a dark fleet (fail safe)" >&2
+          hf_print --stderr "homefield: fleet watch: could not read the runs of ${repo}; not waking a dark fleet (fail safe)"
           return 1
         }
       else
         since="$(hosted_activity_since "$repo" "$host")" || {
-          echo "homefield: fleet watch: could not read the runs of ${repo}; not waking a dark fleet (fail safe)" >&2
+          hf_print --stderr "homefield: fleet watch: could not read the runs of ${repo}; not waking a dark fleet (fail safe)"
           return 1
         }
       fi
@@ -1436,13 +1436,14 @@ scale_dark_start() {
   # same reset the grow side's secondary start does. (A primary's clock heals
   # itself: its line's up flag is cleared while the VM is down, and the next
   # refresh starts a fresh cooldown from it.)
-  scale_dark_drop "$name" && scale_dark_write ||
-    echo "homefield: fleet watch: started ${name} but could not update $(scale_dark_file); the next tick's reconcile drops the stale line" >&2
+  if ! { scale_dark_drop "$name" && scale_dark_write; }; then
+    hf_print --stderr "homefield: fleet watch: started ${name} but could not update $(scale_dark_file); the next tick's reconcile drops the stale line"
+  fi
   for ((i = 0; i < ${#SCALE_NAME[@]}; i++)); do
     [ "${SCALE_NAME[i]}" = "$name" ] || continue
     SCALE_BUSY[i]="$now"
     scale_record_write ||
-      echo "homefield: fleet watch: started ${name} but could not record it; it will be recorded again on the next demand ($(scale_file))" >&2
+      hf_print --stderr "homefield: fleet watch: started ${name} but could not record it; it will be recorded again on the next demand ($(scale_file))"
     break
   done
   return "$wrc"
@@ -1497,7 +1498,7 @@ scale_keepalive() {
   if ! { tmp="$(mktemp "$(dirname "$f")/.scale-keepalive.XXXXXX")" &&
     printf '%s\n' "$now" >"$tmp" && mv -f "$tmp" "$f"; }; then
     [ -z "$tmp" ] || rm -f "$tmp"
-    echo "homefield: fleet watch: could not write ${f}; not waking a dark VM to keep its runner registered (fail safe)" >&2
+    hf_print --stderr "homefield: fleet watch: could not write ${f}; not waking a dark VM to keep its runner registered (fail safe)"
     return 1
   fi
 
@@ -1510,11 +1511,11 @@ scale_keepalive() {
     case "$on" in
       0) ;;
       1)
-        echo "homefield: fleet watch: GitHub no longer lists ${name}'s runner at ${url}: it removes runners that have not connected for more than 14 days. Not waking it. Register it again: $(removed_recovery "$url" "")" >&2
+        hf_print --stderr "homefield: fleet watch: GitHub no longer lists ${name}'s runner at ${url}: it removes runners that have not connected for more than 14 days. Not waking it. Register it again: $(removed_recovery "$url" "")"
         continue
         ;;
       *)
-        echo "homefield: fleet watch: could not ask GitHub about ${name}'s runner; not waking it this time (fail safe)" >&2
+        hf_print --stderr "homefield: fleet watch: could not ask GitHub about ${name}'s runner; not waking it this time (fail safe)"
         rc=1
         continue
         ;;
@@ -1549,7 +1550,7 @@ scale_wake_start() {
     # yet, which a fresh boot often is not (#372). The VM being up is what
     # decides: the wait below is for exactly that runner.
     if [ "$(vm_status_of "$name")" != Running ]; then
-      echo "homefield: fleet watch: could not start ${name} (log above); the fleet stays dark" >&2
+      hf_print --stderr "homefield: fleet watch: could not start ${name} (log above); the fleet stays dark"
       return 1
     fi
     log "fleet watch: ${name} is up, but start did not see its runner online; waiting for it"
@@ -1559,11 +1560,11 @@ scale_wake_start() {
   case "$ready" in
     0) ;;
     2)
-      echo "homefield: fleet watch: started ${name} but could not read its runner identity; its flipped repositories stay hosted until the next start" >&2
+      hf_print --stderr "homefield: fleet watch: started ${name} but could not read its runner identity; its flipped repositories stay hosted until the next start"
       return 1
       ;;
     *)
-      echo "homefield: fleet watch: ${name}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start" >&2
+      hf_print --stderr "homefield: fleet watch: ${name}'s runner is not online after its wait rounds; its flipped repositories stay hosted until the next start"
       return 1
       ;;
   esac
@@ -1664,7 +1665,7 @@ scale_catch_up() {
   scale_exec upgrade --instance "$INSTANCE" || rc=$?
   rm -f "$f"
   if [ "$rc" != 0 ]; then
-    echo "homefield: fleet watch: could not upgrade ${INSTANCE} (log above); it stays behind until the next auto-update run" >&2
+    hf_print --stderr "homefield: fleet watch: could not upgrade ${INSTANCE} (log above); it stays behind until the next auto-update run"
     return 1
   fi
   SCALE_ACTION="upgraded ${INSTANCE}"
@@ -1687,13 +1688,13 @@ fleet_watch_tick() {
     return 0
   fi
   if ! command -v gh >/dev/null 2>&1; then
-    echo "homefield: fleet watch needs gh (https://cli.github.com); skipping this tick" >&2
+    hf_print --stderr "homefield: fleet watch needs gh (https://cli.github.com); skipping this tick"
     SCALE_ACTION="skipped: no gh"
     fleet_watch_record 0 || true
     return 0
   fi
   if ! list="$(vm_instances)"; then
-    echo "homefield: fleet watch: could not list the HomeField VMs; skipping this tick" >&2
+    hf_print --stderr "homefield: fleet watch: could not list the HomeField VMs; skipping this tick"
     SCALE_ACTION="skipped: Lima could not be asked"
     fleet_watch_record 0 || true
     return 0
@@ -1829,7 +1830,7 @@ fleet_watch_tick() {
   PRIM_UP=("${pkeep_up[@]+"${pkeep_up[@]}"}")
   PRIM_ID=("${pkeep_id[@]+"${pkeep_id[@]}"}")
   scale_primaries_write ||
-    { echo "homefield: fleet watch: could not update $(scale_primaries_file)" >&2; rc=1; }
+    { hf_print --stderr "homefield: fleet watch: could not update $(scale_primaries_file)"; rc=1; }
 
   # The dark record, reconciled in memory: lines for VMs gone from the Mac
   # go (nothing to wake), and lines for VMs seen Running went already (the
@@ -1847,7 +1848,7 @@ fleet_watch_tick() {
       # Written before #377: GitHub has likely removed its runner, and a wake
       # for it would come before, and end the pass for, a VM that can serve.
       if [ "${FLEET_EPH[idx]}" = 1 ]; then
-        echo "homefield: fleet watch: ${DARK_NAME[i]} is ephemeral and an earlier version stopped it for being idle; it will not be woken. Start it: bin/homefield start --instance ${DARK_NAME[i]}" >&2
+        hf_print --stderr "homefield: fleet watch: ${DARK_NAME[i]} is ephemeral and an earlier version stopped it for being idle; it will not be woken. Start it: bin/homefield start --instance ${DARK_NAME[i]}"
         continue
       fi
       dkeep_name+=("${DARK_NAME[i]}")
@@ -1936,7 +1937,7 @@ fleet_watch_tick() {
                 fi
               fi
               if [ "$dark_ok" != 1 ]; then
-                echo "homefield: fleet watch: could not read ${SCALE_NAME[i]}'s wake identity; not stopping it (fail safe)" >&2
+                hf_print --stderr "homefield: fleet watch: could not read ${SCALE_NAME[i]}'s wake identity; not stopping it (fail safe)"
                 rc=1
               fi
             fi
@@ -1956,7 +1957,7 @@ fleet_watch_tick() {
                   if [ "$added" = 1 ]; then
                     scale_dark_drop "${SCALE_NAME[i]}" || rc=1
                   fi
-                  echo "homefield: fleet watch: could not write $(scale_dark_file); not stopping ${SCALE_NAME[i]} (fail safe)" >&2
+                  hf_print --stderr "homefield: fleet watch: could not write $(scale_dark_file); not stopping ${SCALE_NAME[i]} (fail safe)"
                   rc=1
                 fi
               fi
@@ -1986,7 +1987,7 @@ fleet_watch_tick() {
                   # reads that count.
                   FLEET_STATUS[idx]="Stopped"
                 else
-                  echo "homefield: fleet watch: could not stop secondary ${SCALE_NAME[i]} (log above); it stays up" >&2
+                  hf_print --stderr "homefield: fleet watch: could not stop secondary ${SCALE_NAME[i]} (log above); it stays up"
                   rc=1
                 fi
               fi
@@ -1994,7 +1995,7 @@ fleet_watch_tick() {
           fi
           ;;
         *)
-          echo "homefield: fleet watch: could not ask whether a job is running on ${SCALE_NAME[i]}; not stopping it (fail safe)" >&2
+          hf_print --stderr "homefield: fleet watch: could not ask whether a job is running on ${SCALE_NAME[i]}; not stopping it (fail safe)"
           rc=1
           ;;
       esac
@@ -2012,7 +2013,7 @@ fleet_watch_tick() {
   SCALE_URL=("${keep_url[@]+"${keep_url[@]}"}")
   SCALE_GROUP=("${keep_group[@]+"${keep_group[@]}"}")
   SCALE_BUSY=("${keep_busy[@]+"${keep_busy[@]}"}")
-  scale_record_write || { echo "homefield: fleet watch: could not update $(scale_file)" >&2; rc=1; }
+  scale_record_write || { hf_print --stderr "homefield: fleet watch: could not update $(scale_file)"; rc=1; }
 
   # ── the scale-to-zero side (#305, opt-in) ──
   # HOMEFIELD_SCALE_ZERO=1 lets the scaler stop the fleet's own VMs — the
@@ -2042,7 +2043,7 @@ fleet_watch_tick() {
         no) ;;
         yes) continue ;;
         *)
-          echo "homefield: fleet watch: could not ask whether a job is running on ${FLEET_NAME[i]}; not stopping it (fail safe)" >&2
+          hf_print --stderr "homefield: fleet watch: could not ask whether a job is running on ${FLEET_NAME[i]}; not stopping it (fail safe)"
           rc=1
           continue
           ;;
@@ -2062,7 +2063,7 @@ fleet_watch_tick() {
         '' | *[!0-9]*) pbusy="" ;;
       esac
       if [ -z "$pbusy" ]; then
-        echo "homefield: fleet watch: no idle clock for ${FLEET_NAME[i]}; not stopping it (fail safe)" >&2
+        hf_print --stderr "homefield: fleet watch: no idle clock for ${FLEET_NAME[i]}; not stopping it (fail safe)"
         rc=1
         continue
       fi
@@ -2076,7 +2077,7 @@ fleet_watch_tick() {
       # it. Defer the stop to a tick whose refresh captured the identity.
       if [ -z "${PRIM_URL[pidx]:-}" ] || [ -z "${PRIM_LABEL[pidx]:-}" ] ||
         [ -z "${PRIM_ID[pidx]:-}" ]; then
-        echo "homefield: fleet watch: no wake identity recorded for ${FLEET_NAME[i]}; not stopping it (fail safe)" >&2
+        hf_print --stderr "homefield: fleet watch: no wake identity recorded for ${FLEET_NAME[i]}; not stopping it (fail safe)"
         rc=1
         continue
       fi
@@ -2093,7 +2094,7 @@ fleet_watch_tick() {
         if [ "$added" = 1 ]; then
           scale_dark_drop "${FLEET_NAME[i]}" || rc=1
         fi
-        echo "homefield: fleet watch: could not write $(scale_dark_file); not stopping ${FLEET_NAME[i]} (fail safe)" >&2
+        hf_print --stderr "homefield: fleet watch: could not write $(scale_dark_file); not stopping ${FLEET_NAME[i]} (fail safe)"
         rc=1
         continue
       fi
@@ -2121,13 +2122,13 @@ fleet_watch_tick() {
         if [ "$connected" = 1 ]; then
           PRIM_BUSY[pidx]="$now"
           scale_primaries_write ||
-            { echo "homefield: fleet watch: could not update $(scale_primaries_file)" >&2; rc=1; }
+            { hf_print --stderr "homefield: fleet watch: could not update $(scale_primaries_file)"; rc=1; }
         fi
         # The tick's own picture follows the stop: the state pass counted
         # this VM as running, and the wake side's guard reads that count.
         FLEET_STATUS[i]="Stopped"
       else
-        echo "homefield: fleet watch: could not stop ${FLEET_NAME[i]} (log above); it stays up" >&2
+        hf_print --stderr "homefield: fleet watch: could not stop ${FLEET_NAME[i]} (log above); it stays up"
         rc=1
       fi
     done
@@ -2158,7 +2159,7 @@ fleet_watch_tick() {
   # drops it when the write lands.
   if [ "${#DARK_NAME[@]}" -gt 0 ] || [ -f "$(scale_dark_file)" ]; then
     scale_dark_write ||
-      echo "homefield: fleet watch: could not update $(scale_dark_file); the wake side reads the stale record this tick" >&2
+      hf_print --stderr "homefield: fleet watch: could not update $(scale_dark_file); the wake side reads the stale record this tick"
   fi
 
   # ── the demand side ──
@@ -2174,13 +2175,13 @@ fleet_watch_tick() {
     # a VM whose status could not be read keeps the scaler from starting
     # anything, because one may already be running.
     if [ "$saw_unknown" = 1 ]; then
-      echo "homefield: fleet watch: could not ask Lima about every VM; not waking a dark fleet (fail safe)" >&2
+      hf_print --stderr "homefield: fleet watch: could not ask Lima about every VM; not waking a dark fleet (fail safe)"
       rc=1
     else
       scale_wake || rc=1
     fi
   elif [ "$unaskable" = 1 ]; then
-    echo "homefield: fleet watch: could not ask whether a job is running on every VM; not scaling (fail safe)" >&2
+    hf_print --stderr "homefield: fleet watch: could not ask whether a job is running on every VM; not scaling (fail safe)"
     rc=1
   elif [ "$all_busy" = 1 ] && [ "$saw_busy" = 1 ]; then
     local wait_max="${HOMEFIELD_SCALE_WAIT:-300}"
@@ -2209,7 +2210,7 @@ fleet_watch_tick() {
         fi
       done
     else
-      echo "homefield: fleet watch: could not read the queued runs from GitHub; not scaling (fail safe)" >&2
+      hf_print --stderr "homefield: fleet watch: could not read the queued runs from GitHub; not scaling (fail safe)"
       rc=1
     fi
   fi
@@ -2228,7 +2229,7 @@ fleet_watch_tick() {
   if [ "$saw_running" -gt 0 ] && [ "$running_left" = 1 ] && [ "$unaskable" = 0 ] \
     && [ "$grow_started" = 0 ] && [ "${#DARK_NAME[@]}" -gt 0 ]; then
     if [ "$saw_unknown" = 1 ]; then
-      echo "homefield: fleet watch: could not ask Lima about every VM; not waking a dark fleet (fail safe)" >&2
+      hf_print --stderr "homefield: fleet watch: could not ask Lima about every VM; not waking a dark fleet (fail safe)"
       rc=1
     else
       scale_wake || rc=1

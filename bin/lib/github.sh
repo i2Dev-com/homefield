@@ -224,8 +224,8 @@ offer_scope_refresh() {
   if [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ]; then
     # gh uses that variable instead of its stored login, so adding a scope to
     # the stored login changes nothing for this command.
-    echo "homefield: GITHUB_TOKEN or GH_TOKEN is set, and gh uses it instead of its stored login, so" >&2
-    echo "homefield: 'gh auth refresh' would not help. Unset it, or use a token with admin:org." >&2
+    hf_print --stderr "homefield: GITHUB_TOKEN or GH_TOKEN is set, and gh uses it instead of its stored login, so"
+    hf_print --stderr "homefield: 'gh auth refresh' would not help. Unset it, or use a token with admin:org."
     return 1
   fi
   local answer
@@ -267,8 +267,8 @@ offer_gh_login() {
   if [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ]; then
     # gh uses that variable instead of its stored login, so logging in
     # changes nothing for this command.
-    echo "homefield: GITHUB_TOKEN or GH_TOKEN is set, and gh uses it instead of its stored login, so" >&2
-    echo "homefield: 'gh auth login' would not help. Unset it, or use a valid token." >&2
+    hf_print --stderr "homefield: GITHUB_TOKEN or GH_TOKEN is set, and gh uses it instead of its stored login, so"
+    hf_print --stderr "homefield: 'gh auth login' would not help. Unset it, or use a valid token."
     return 0
   fi
   login_wants_org_scope "$url" && scopes="admin:org"
@@ -282,9 +282,9 @@ offer_gh_login() {
   read -r answer || return 0
   case "$answer" in [Nn]*) return 0 ;; esac
   if [ -n "$scopes" ]; then
-    gh auth login -h "$host" -s "$scopes" || echo "homefield: 'gh auth login' did not finish" >&2
+    gh auth login -h "$host" -s "$scopes" || hf_print --stderr "homefield: 'gh auth login' did not finish"
   else
-    gh auth login -h "$host" || echo "homefield: 'gh auth login' did not finish" >&2
+    gh auth login -h "$host" || hf_print --stderr "homefield: 'gh auth login' did not finish"
   fi
 }
 
@@ -324,10 +324,10 @@ get_token() {
   fi
   if [ -z "$token" ]; then
     [ -t 0 ] || die "could not get a ${kind} token with gh, and no terminal to paste one"
-    echo "homefield: could not get a ${kind} token with gh (needs org owner + admin:org, or repository admin)." >&2
-    echo "homefield: get one from $(runners_page "$url")/new and paste only the token." >&2
+    hf_print --stderr "homefield: could not get a ${kind} token with gh (needs org owner + admin:org, or repository admin)."
+    hf_print --stderr "homefield: get one from $(runners_page "$url")/new and paste only the token."
     read -rsp "${kind} token: " token
-    echo >&2
+    hf_print --stderr ""
   fi
   [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]] || die "that does not look like a ${kind} token"
   printf '%s' "$token"
@@ -422,7 +422,7 @@ ask_personal_repo() {
   local owner="${1%/}" answer url host
   host="$(github_host "$1")"
   owner="${owner##*/}"
-  echo "homefield: ${owner} is a personal account, which cannot have account-wide runners: a runner is registered for one repository." >&2
+  hf_print --stderr "homefield: ${owner} is a personal account, which cannot have account-wide runners: a runner is registered for one repository."
   read -rp "Repository of ${owner} to register for (name, or full URL): " answer
   [ -n "$answer" ] || die "install: no repository given"
   case "$answer" in
@@ -525,7 +525,7 @@ check_name_free() {
   [ -n "$taken" ] || return 0
   if [ "$replace" = 1 ]; then
     if [ "$taken" = online ]; then
-      echo "homefield: warning: ${name} is registered and online at ${url}; --replace removes its registration, and the runner that has it stops working" >&2
+      hf_print --stderr "homefield: warning: ${name} is registered and online at ${url}; --replace removes its registration, and the runner that has it stops working"
     else
       log "${name} is registered (${taken}) at ${url}; --replace removes that registration before registering"
     fi
@@ -611,8 +611,8 @@ find_runner_group() {
 # Registering anyway would put the runner in a group nobody has looked at, or
 # fail at the end, so ask first (default no); without a terminal, stop.
 group_unchecked() {
-  echo "homefield: could not check or create the runner group ${1}: ${2}" >&2
-  echo "homefield: create it by hand (docs/runbook.md, \"Runner group\"): selected repositories, public repositories off." >&2
+  hf_print --stderr "homefield: could not check or create the runner group ${1}: ${2}"
+  hf_print --stderr "homefield: create it by hand (docs/runbook.md, \"Runner group\"): selected repositories, public repositories off."
   [ -t 0 ] || die "stopping: the runner group ${1} is unchecked and there is no terminal to ask (if you created and checked it, pass --group-exists)"
   local answer
   read -rp "Continue without checking the group? [y/N] " answer
@@ -638,7 +638,7 @@ group_assumed() {
 # that gh may have a login with admin:org behind GITHUB_TOKEN or GH_TOKEN.
 token_hint() {
   [ ! -t 0 ] && [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ] || return 0
-  echo "homefield: GITHUB_TOKEN or GH_TOKEN is set, and gh uses it instead of its stored login. If that login has admin:org, run this again with them empty for this one command: GITHUB_TOKEN= GH_TOKEN= homefield install ..." >&2
+  hf_print --stderr "homefield: GITHUB_TOKEN or GH_TOKEN is set, and gh uses it instead of its stored login. If that login has admin:org, run this again with them empty for this one command: GITHUB_TOKEN= GH_TOKEN= homefield install ..."
 }
 
 # group_wide <org> <vis> <pub>: why a runner group is wider than it should be
@@ -718,8 +718,8 @@ ensure_group() {
     why="$(group_wide "$org" "$vis" "$pub")"
     if [ -n "$why" ]; then
       GROUP_STATE=wide
-      echo "homefield: warning: runner group ${name} is wider than it should be: ${why}." >&2
-      echo "homefield: narrow it to selected repositories with public ones off (docs/runbook.md, \"Runner group\")." >&2
+      hf_print --stderr "homefield: warning: runner group ${name} is wider than it should be: ${why}."
+      hf_print --stderr "homefield: narrow it to selected repositories with public ones off (docs/runbook.md, \"Runner group\")."
     else
       GROUP_STATE=narrow
       # Recorded now, before the VM exists, so that a failed install still
@@ -733,7 +733,7 @@ ensure_group() {
   [ "$found" = 0 ] || return 0
 
   [ "$GROUP_EXISTS" = 0 ] ||
-    echo "homefield: warning: --group-exists, but gh listed the runner groups of ${org} and ${group} is not among them" >&2
+    hf_print --stderr "homefield: warning: --group-exists, but gh listed the runner groups of ${org} and ${group} is not among them"
   log "creating runner group ${group}: selected repositories, public repositories off"
   if ! out="$(gh api --hostname "$host" -X POST "orgs/${org}/actions/runner-groups" -f name="$group" -f visibility=selected \
     -F allows_public_repositories=false 2>&1)"; then
@@ -745,7 +745,7 @@ ensure_group() {
         group_unchecked "$group" "the organization enforces SAML single sign-on and gh's token is not authorized for it (authorize it for SSO, or gh auth refresh): ${out}"
         ;;
       *plan* | *upgrade* | *"not available"*)
-        echo "homefield: gh said: ${out}" >&2
+        hf_print --stderr "homefield: gh said: ${out}"
         die "could not create runner group ${group}: custom runner groups need the GitHub Team plan or Enterprise. On the Free plan, pass --group Default (every repository in ${org} can then use the runner, so only do that if you trust them all) or use a repository URL (https://github.com/<owner>/<repo>)"
         ;;
       *)
@@ -764,7 +764,7 @@ ensure_group() {
   gid="$(printf '%s' "$out" | grep -o '"id": *[0-9][0-9]*' | head -1 | tr -cd '0-9')" || gid=""
   GROUP_ID="$gid"
   state_set group_created "${org}/${group}/${gid}/${host}" ||
-    echo "homefield: warning: could not record that this install created the runner group ${group} (${org}); reset will not delete it, so remove it by hand if you roll back (docs/runbook.md, \"Rolling back a failed install\")" >&2
+    hf_print --stderr "homefield: warning: could not record that this install created the runner group ${group} (${org}); reset will not delete it, so remove it by hand if you roll back (docs/runbook.md, \"Rolling back a failed install\")"
   log "created runner group ${group}. No repository can use it yet: homefield adopt --repo <owner>/<repo> adds one (docs/adopting.md, step 5)"
 }
 
