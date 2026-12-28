@@ -1608,7 +1608,7 @@ fleet_watch_status_line() {
     esac
   done <"$f"
   [ -n "$at" ] || return 0
-  echo "scaler: last tick at ${at}: ${result} (${action})"
+  hf_print "scaler: last tick at ${at}: ${result} (${action})"
   return 0
 }
 

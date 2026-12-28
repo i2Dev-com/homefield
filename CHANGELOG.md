@@ -16,6 +16,12 @@ fail, such as a new guard in the routing expression, bumps the minor version
   prints in the commands that change things go through one shared emitter
   (`hf_print`) that retries the line; a failure that persists still fails the
   command. Machine output (`status`/`diagnose --json`) is unchanged.
+- Fixed: the read-only commands (`status`, `diagnose`, `preflight`, `memory`,
+  `version`, `fleet`, `webhook status`, route-watcher status, `help`) no longer
+  stop when a report line's write is interrupted (EINTR) while piped (#392).
+  Their human-facing lines, and the human report lines `start` and `stop`
+  share in `cmd-status.sh`, go through `hf_print`; `--json` and captured
+  values are unchanged.
 - Fixed: `start` no longer reports `taking jobs: no` for a runner that connects
   a few seconds after its VM boots (#384). It now waits up to 60 seconds for the
   runner of a VM it had to boot. On an `--auto-route` VM the early answer also

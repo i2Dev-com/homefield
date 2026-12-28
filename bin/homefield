@@ -327,7 +327,7 @@ EOF
 # usage_commands: the full Commands: list — every paragraph, no blanks
 # between, as the full usage prints it.
 usage_commands() {
-  echo "Commands:"
+  hf_print "Commands:"
   usage_cmd_setup
   usage_cmd_install
   usage_cmd_upgrade
@@ -731,7 +731,7 @@ EOF
 usage_join() {
   local first=1
   while [ $# -gt 0 ]; do
-    [ "$first" = 1 ] || echo ""
+    [ "$first" = 1 ] || hf_print ""
     first=0
     "$1"
     shift

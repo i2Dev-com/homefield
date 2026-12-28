@@ -924,14 +924,14 @@ route_watcher_status_line() {
   fi
   route_watcher_last_run
   if [ "$installed" != "yes" ]; then
-    echo "route watcher: NOT installed; the automatic fallback covers stop and start but not sleep and wake (bin/homefield upgrade --auto-route)"
+    hf_print "route watcher: NOT installed; the automatic fallback covers stop and start but not sleep and wake (bin/homefield upgrade --auto-route)"
     return 0
   fi
   if [ -z "$RW_LAST_RUN" ]; then
-    echo "route watcher: installed, no run recorded yet (log: $(route_watcher_log_file))"
+    hf_print "route watcher: installed, no run recorded yet (log: $(route_watcher_log_file))"
     return 0
   fi
-  echo "route watcher: last ran ${RW_LAST_MODE} at ${RW_LAST_RUN_AT}: ${RW_LAST_RESULT} (log: $(route_watcher_log_file))"
+  hf_print "route watcher: last ran ${RW_LAST_MODE} at ${RW_LAST_RUN_AT}: ${RW_LAST_RESULT} (log: $(route_watcher_log_file))"
   return 0
 }
 

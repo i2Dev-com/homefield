@@ -55,51 +55,51 @@ runner_report_collect() {
 runner_report_human() {
   local verbose="$1"
   if [ "$RR_ASKFAIL" = 1 ]; then
-    echo "runner: unknown (could not ask the VM)"
+    hf_print "runner: unknown (could not ask the VM)"
     return 0
   fi
   if [ "$RR_NOTREG" = 1 ]; then
-    echo "runner: not registered"
+    hf_print "runner: not registered"
     return 0
   fi
   if [ -n "$RR_NAME" ] && [ -n "$RR_URL" ]; then
-    echo "runner: ${RR_NAME}, registered at ${RR_URL}"
+    hf_print "runner: ${RR_NAME}, registered at ${RR_URL}"
   else
     # The registration exists (.runner is there) but its details could not be
     # read just now; the rest of the report still stands on its own, and the
     # GitHub ask needs an id.
-    echo "runner: registered, but its details could not be read"
+    hf_print "runner: registered, but its details could not be read"
   fi
   case "$RR_ON" in
     0)
       if [ "$verbose" = verbose ]; then
-        echo "github: listed (${RUNNER_GH_STATUS})"
+        hf_print "github: listed (${RUNNER_GH_STATUS})"
         if [ "$RUNNER_GH_STATUS" != online ]; then
-          echo "  GitHub lists it, but not online (${RUNNER_GH_STATUS}): check $(runners_page "$RR_URL")"
+          hf_print "  GitHub lists it, but not online (${RUNNER_GH_STATUS}): check $(runners_page "$RR_URL")"
         fi
       else
-        echo "github: listed"
+        hf_print "github: listed"
       fi
       ;;
     1)
-      echo "github: NOT listed: GitHub removes runners that have not connected for more than 14 days."
-      echo "  Register it again: $(removed_recovery "$RR_URL" "$RR_NAME")"
+      hf_print "github: NOT listed: GitHub removes runners that have not connected for more than 14 days."
+      hf_print "  Register it again: $(removed_recovery "$RR_URL" "$RR_NAME")"
       ;;
     3)
-      echo "github: not checked (timed out after ${GH_TIMEOUT}s; the network may be down)"
+      hf_print "github: not checked (timed out after ${GH_TIMEOUT}s; the network may be down)"
       ;;
     *)
       if [ -n "$RR_ID" ]; then
-        echo "github: not checked (needs gh with admin access to ${RR_URL})"
+        hf_print "github: not checked (needs gh with admin access to ${RR_URL})"
       else
-        echo "github: not checked (no runner id in the VM's settings)"
+        hf_print "github: not checked (no runner id in the VM's settings)"
       fi
       ;;
   esac
   if [ "$RR_SVC" = 0 ]; then
-    echo "service: running"
+    hf_print "service: running"
   else
-    echo "service: NOT running (${SERVICE_UNIT:-no service installed})"
+    hf_print "service: NOT running (${SERVICE_UNIT:-no service installed})"
   fi
   return 0
 }
@@ -200,21 +200,21 @@ st_collect() {
 
 st_render_ephemeral() {
   [ "$(state_get ephemeral)" = "1" ] || return 0
-  echo "mode: ephemeral (one job per registration)"
+  hf_print "mode: ephemeral (one job per registration)"
   if [ "$(state_get reset_vm)" = "1" ]; then
-    echo "vm reset: on (each re-register clones a fresh VM from ${INSTANCE}-base)"
+    hf_print "vm reset: on (each re-register clones a fresh VM from ${INSTANCE}-base)"
   fi
   local reset_err=""
   reset_err="$(state_get reset_error)"
   if [ -n "$reset_err" ]; then
-    echo "vm reset: ERROR (${reset_err}); the runner still re-registers; run homefield re-register --instance ${INSTANCE} to retry the reset"
+    hf_print "vm reset: ERROR (${reset_err}); the runner still re-registers; run homefield re-register --instance ${INSTANCE} to retry the reset"
   fi
   local eph_err=""
   eph_err="$(state_get ephemeral_error)"
   if [ -n "$eph_err" ]; then
-    echo "ephemeral: ERROR (${eph_err}); run homefield re-register --instance ${INSTANCE}"
+    hf_print "ephemeral: ERROR (${eph_err}); run homefield re-register --instance ${INSTANCE}"
   elif [ "$ST_SVC" != "running" ] || [ "$ST_REG" = "no" ]; then
-    echo "ephemeral: awaiting re-registration (homefield re-register --instance ${INSTANCE})"
+    hf_print "ephemeral: awaiting re-registration (homefield re-register --instance ${INSTANCE})"
   fi
 }
 
@@ -228,80 +228,80 @@ st_render_dark() {
     1) ago=" 1 day ago" ;;
     *) ago=" ${ST_DARK_DAYS} days ago" ;;
   esac
-  echo "scaler: stopped it when idle${ago:+; its runner was last known online${ago}}"
+  hf_print "scaler: stopped it when idle${ago:+; its runner was last known online${ago}}"
   case "$ST_GH" in
-    listed) echo "github: listed (${ST_GH_STATUS})" ;;
+    listed) hf_print "github: listed (${ST_GH_STATUS})" ;;
     not_listed)
-      echo "github: NOT listed: GitHub removes runners that have not connected for more than 14 days."
-      echo "  Register it again: $(removed_recovery "$ST_DARK_URL" "")"
+      hf_print "github: NOT listed: GitHub removes runners that have not connected for more than 14 days."
+      hf_print "  Register it again: $(removed_recovery "$ST_DARK_URL" "")"
       return 0
       ;;
-    timeout) echo "github: not checked (timed out after ${GH_TIMEOUT}s; the network may be down)" ;;
-    *) echo "github: not checked (needs gh with admin access to ${ST_DARK_URL})" ;;
+    timeout) hf_print "github: not checked (timed out after ${GH_TIMEOUT}s; the network may be down)" ;;
+    *) hf_print "github: not checked (needs gh with admin access to ${ST_DARK_URL})" ;;
   esac
   # The scaler should have woken it by now; past that, the owner has to.
   if [ -n "$ST_DARK_DAYS" ] && [ "$ST_DARK_DAYS" -gt "$SCALE_KEEPALIVE_DAYS" ]; then
-    echo "  GitHub removes a runner after 14 days without connecting: bin/homefield start --instance ${INSTANCE}"
+    hf_print "  GitHub removes a runner after 14 days without connecting: bin/homefield start --instance ${INSTANCE}"
   fi
 }
 
 st_render_human() {
   if [ -z "$ST_CREATED" ] && [ -z "$ST_STATUS" ]; then
-    echo "VM ${INSTANCE}: unknown (could not ask Lima)"
+    hf_print "VM ${INSTANCE}: unknown (could not ask Lima)"
     return 1
   fi
   if [ "$ST_CREATED" = "no" ]; then
-    echo "VM ${INSTANCE}: not created"
+    hf_print "VM ${INSTANCE}: not created"
     return 0
   fi
-  echo "VM ${INSTANCE}: ${ST_STATUS}"
+  hf_print "VM ${INSTANCE}: ${ST_STATUS}"
   if [ "$ST_STATUS" != "Running" ]; then
     st_render_dark
-    [ "$ST_BEHIND" = 0 ] || echo "homefield: $(vm_version_note)"
+    [ "$ST_BEHIND" = 0 ] || hf_print "homefield: $(vm_version_note)"
     return 0
   fi
   case "$ST_LB_STATE" in
-    verified) echo "loopback: verified" ;;
-    not-verified) echo "loopback: not verified" ;;
-    skipped) echo "loopback: not verified (${ST_LB_DETAIL})" ;;
-    stale) echo "loopback: stale (${ST_LB_DETAIL})" ;;
-    open) echo "loopback: OPEN (${ST_LB_DETAIL})" ;;
+    verified) hf_print "loopback: verified" ;;
+    not-verified) hf_print "loopback: not verified" ;;
+    skipped) hf_print "loopback: not verified (${ST_LB_DETAIL})" ;;
+    stale) hf_print "loopback: stale (${ST_LB_DETAIL})" ;;
+    open) hf_print "loopback: OPEN (${ST_LB_DETAIL})" ;;
     unknown) ;;
-    *) echo "loopback: ${ST_LB_STATE}${ST_LB_DETAIL:+ (${ST_LB_DETAIL})}" ;;
+    *) hf_print "loopback: ${ST_LB_STATE}${ST_LB_DETAIL:+ (${ST_LB_DETAIL})}" ;;
   esac
   if [ "$ST_ASKFAIL" = 1 ]; then
-    echo "runner: unknown (could not ask the VM)"
+    hf_print "runner: unknown (could not ask the VM)"
     return 1
   fi
   if [ "$ST_REG" = "no" ]; then
-    echo "runner: not registered"
+    hf_print "runner: not registered"
     st_render_ephemeral
     return 0
   fi
   if [ -n "$ST_NAME" ] && [ -n "$ST_URL" ]; then
-    echo "runner: ${ST_NAME}, registered at ${ST_URL}"
+    hf_print "runner: ${ST_NAME}, registered at ${ST_URL}"
   else
-    echo "runner: registered, but its details could not be read"
+    hf_print "runner: registered, but its details could not be read"
   fi
   case "$ST_GH" in
-    listed) echo "github: listed" ;;
+    listed) hf_print "github: listed" ;;
     not_listed)
-      echo "github: NOT listed: GitHub removes runners that have not connected for more than 14 days."
-      echo "  Register it again: $(removed_recovery "$ST_URL" "$ST_NAME")"
+      hf_print "github: NOT listed: GitHub removes runners that have not connected for more than 14 days."
+      hf_print "  Register it again: $(removed_recovery "$ST_URL" "$ST_NAME")"
       ;;
-    timeout) echo "github: not checked (timed out after ${GH_TIMEOUT}s; the network may be down)" ;;
+    timeout) hf_print "github: not checked (timed out after ${GH_TIMEOUT}s; the network may be down)" ;;
     not_checked)
       if [ -n "$ST_ID" ]; then
-        echo "github: not checked (needs gh with admin access to ${ST_URL})"
+        hf_print "github: not checked (needs gh with admin access to ${ST_URL})"
       else
-        echo "github: not checked (no runner id in the VM's settings)"
+        hf_print "github: not checked (no runner id in the VM's settings)"
       fi
       ;;
   esac
   if [ "$ST_SVC" = "running" ]; then
-    echo "service: running"
+    hf_print "service: running"
   else
-    echo "service: NOT running (${ST_UNIT:-no service installed})"
+    hf_print "service: NOT running (${ST_UNIT:-no service installed})"
   fi
   st_render_ephemeral
   # The watcher is per-Mac, but it acts on this VM's routing only when the
@@ -320,26 +320,26 @@ st_render_human() {
       if [ "$PENDING_RESTORE" -gt 0 ]; then
         local w="repositories" verb="are"
         if [ "$PENDING_RESTORE" = 1 ]; then w="repository"; verb="is"; fi
-        echo "pending restore: ${PENDING_RESTORE} ${w} ${verb} still on hosted runners while this VM is up (a wake or start's restore did not land; bin/homefield start --instance ${INSTANCE} or the demand scaler's next tick retries it)"
+        hf_print "pending restore: ${PENDING_RESTORE} ${w} ${verb} still on hosted runners while this VM is up (a wake or start's restore did not land; bin/homefield start --instance ${INSTANCE} or the demand scaler's next tick retries it)"
       fi
     fi
   fi
   case "$ST_JOB" in
-    running) echo "job: running" ;;
-    idle) echo "job: idle" ;;
-    *) echo "job: unknown (could not ask the VM)" ;;
+    running) hf_print "job: running" ;;
+    idle) hf_print "job: idle" ;;
+    *) hf_print "job: unknown (could not ask the VM)" ;;
   esac
-  [ "$ST_BEHIND" = 0 ] || echo "homefield: $(vm_version_note)"
-  echo "runner version: $ST_VER"
+  [ "$ST_BEHIND" = 0 ] || hf_print "homefield: $(vm_version_note)"
+  hf_print "runner version: $ST_VER"
   case "$ST_NPM" in
-    ok) echo "npm: ok" ;;
+    ok) hf_print "npm: ok" ;;
     broken)
-      echo "npm: BROKEN (a runner self-update can flatten the externals symlinks; docs/runbook.md, \"Runner updates\")"
+      hf_print "npm: BROKEN (a runner self-update can flatten the externals symlinks; docs/runbook.md, \"Runner updates\")"
       ;;
-    *) echo "npm: unknown (could not ask the VM)" ;;
+    *) hf_print "npm: unknown (could not ask the VM)" ;;
   esac
-  echo "extra packages: $ST_PKGS"
-  [ -n "$ST_URL" ] && echo "labels: see $(runners_page "$ST_URL") (not stored in the VM)"
+  hf_print "extra packages: $ST_PKGS"
+  [ -n "$ST_URL" ] && hf_print "labels: see $(runners_page "$ST_URL") (not stored in the VM)"
   return 0
 }
 
@@ -489,7 +489,7 @@ status_many() {
   first=1
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    [ "$first" = 1 ] || echo ""
+    [ "$first" = 1 ] || hf_print ""
     first=0
     HOMEFIELD_ONE_OF_MANY=1 instance_command "$name" status || rc=1
   done <<<"$names"
@@ -594,20 +594,20 @@ start_single() {
       die "could not start VM ${INSTANCE} (Lima failed; docs/runbook.md, \"Failure modes\" names the states that keep it from booting)"
     booted=1
   fi
-  echo "VM ${INSTANCE}: Running"
+  hf_print "VM ${INSTANCE}: Running"
   # The guest answers only now; a VM that could not be asked is reported as
   # unknown, never read as "not registered" (#80).
   runner_report_collect
   if [ "$booted" = 1 ] && ! start_wait_online; then
-    echo "runner: ${RR_NAME} took a job right after the boot, and GitHub removed it, as it does with an ephemeral runner after one job"
-    echo "taking jobs: no"
-    echo "  It needs a new registration. re-register --watch does that; without it, run: bin/homefield re-register --instance ${INSTANCE}"
+    hf_print "runner: ${RR_NAME} took a job right after the boot, and GitHub removed it, as it does with an ephemeral runner after one job"
+    hf_print "taking jobs: no"
+    hf_print "  It needs a new registration. re-register --watch does that; without it, run: bin/homefield re-register --instance ${INSTANCE}"
     return 1
   fi
   runner_report_human verbose
   [ "$RR_ASKFAIL" = 0 ] || return 1
   if [ "$RR_NOTREG" = 1 ]; then
-    echo "  Register it, then run this again: bin/homefield install --instance ${INSTANCE} --url https://github.com/<org>[/<repo>]"
+    hf_print "  Register it, then run this again: bin/homefield install --instance ${INSTANCE} --url https://github.com/<org>[/<repo>]"
     return 1
   fi
   local svc="$RR_SVC" on="$RR_ON" online=0
@@ -617,19 +617,19 @@ start_single() {
     online=1
   fi
   if [ "$online" = 0 ]; then
-    echo "taking jobs: no"
+    hf_print "taking jobs: no"
     # One fix line per cause, so a booted VM that is not serving jobs says what
     # stands in the way instead of leaving it to status. The removed case (on=1)
     # already named its recovery above; this adds nothing to it.
     if [ "$svc" != 0 ]; then
-      echo "  The runner's service is not running: bin/homefield upgrade --instance ${INSTANCE} (docs/runbook.md, \"Runner updates\")"
+      hf_print "  The runner's service is not running: bin/homefield upgrade --instance ${INSTANCE} (docs/runbook.md, \"Runner updates\")"
     fi
     if [ "$on" -eq 2 ] || [ "$on" -eq 3 ]; then
-      echo "  GitHub was not asked, so online is unproven: bin/homefield status --instance ${INSTANCE}"
+      hf_print "  GitHub was not asked, so online is unproven: bin/homefield status --instance ${INSTANCE}"
     fi
     return 1
   fi
-  echo "taking jobs: yes"
+  hf_print "taking jobs: yes"
   # The other half of the automatic fallback (#286): with --route-local, or
   # on every start of an --auto-route VM, the repositories a stop flipped to
   # hosted come back to local now that this runner is taking jobs again. A
@@ -653,7 +653,7 @@ stop_single() {
   vm_lookup
   [ -n "$VM_STATUS" ] || die "no VM ${INSTANCE}; nothing to stop"
   if [ "$VM_STATUS" != "Running" ]; then
-    echo "VM ${INSTANCE}: already ${VM_STATUS}, nothing to stop"
+    hf_print "VM ${INSTANCE}: already ${VM_STATUS}, nothing to stop"
     # An explicit stop of a down VM is the same decision as a stop of a
     # running one: its line in the watcher's sleep-running record goes, so
     # the Mac's next wake does not start it again. A wake start that failed
@@ -661,12 +661,12 @@ stop_single() {
     # stopping it by hand is what says it stays down. A drop that could not
     # get the record's lock is loud, not silent (see the stop below).
     if ! route_watcher_sleep_running_drop "$INSTANCE"; then
-      echo "homefield: could not update the watcher's sleep record for ${INSTANCE}; the Mac's next wake may start it again — run the stop again" >&2
+      hf_print --stderr "homefield: could not update the watcher's sleep record for ${INSTANCE}; the Mac's next wake may start it again — run the stop again"
     fi
     # The same for the demand scaler's own list, if it was the one that
     # stopped the VM.
     if ! scale_dark_forget "$INSTANCE"; then
-      echo "homefield: could not update the demand scaler's record for ${INSTANCE}; it may start the VM again — run the stop again" >&2
+      hf_print --stderr "homefield: could not update the demand scaler's record for ${INSTANCE}; it may start the VM again — run the stop again"
     fi
     return 0
   fi
@@ -674,8 +674,8 @@ stop_single() {
   # cannot be asked whether one is running fails closed (is_job_running dies,
   # nothing stopped, as upgrade and uninstall do).
   if is_job_running; then
-    echo "homefield: a job is running on ${INSTANCE}; stopping now would cancel it" >&2
-    echo "  Try again when it is idle (bin/homefield status), or keep the repository on hosted runners: bin/homefield route hosted --repo <owner>/<repo>" >&2
+    hf_print --stderr "homefield: a job is running on ${INSTANCE}; stopping now would cancel it"
+    hf_print --stderr "  Try again when it is idle (bin/homefield status), or keep the repository on hosted runners: bin/homefield route hosted --repo <owner>/<repo>"
     return 1
   fi
   # The automatic fallback (#286): with --route-hosted, or on every stop of
@@ -688,7 +688,7 @@ stop_single() {
   if [ "$route" = 1 ] || [ "$(state_get auto_route)" = "1" ]; then
     runner_report_collect
     if [ "$RR_ASKFAIL" = 1 ] || [ "$RR_NOTREG" = 1 ]; then
-      echo "homefield: could not read ${INSTANCE}'s runner identity; the routed repositories stay as they are and jobs will queue while the VM is down" >&2
+      hf_print --stderr "homefield: could not read ${INSTANCE}'s runner identity; the routed repositories stay as they are and jobs will queue while the VM is down"
       fallback_rc=1
     elif ! route_stop_fallback "$RR_URL" "$RR_NAME"; then
       fallback_rc=1
@@ -697,7 +697,7 @@ stop_single() {
   log "stopping VM ${INSTANCE}: its runner takes no jobs until it starts again"
   limactl stop "$INSTANCE" </dev/null ||
     die "could not stop VM ${INSTANCE} (Lima failed; docs/runbook.md, \"Failure modes\")"
-  echo "VM ${INSTANCE}: Stopped"
+  hf_print "VM ${INSTANCE}: Stopped"
   # The stop was the operator's (or the scaler's) explicit decision that this
   # VM stays down: its line in the watcher's sleep-running record goes, so
   # the Mac's next wake does not start it again. Every stop path runs through
@@ -708,7 +708,7 @@ stop_single() {
   # record's lock is loud, not silent: the wake eligibility is then
   # uncertain, and the operator should run the stop again.
   if ! route_watcher_sleep_running_drop "$INSTANCE"; then
-    echo "homefield: could not update the watcher's sleep record for ${INSTANCE}; the Mac's next wake may start it again — run the stop again" >&2
+    hf_print --stderr "homefield: could not update the watcher's sleep record for ${INSTANCE}; the Mac's next wake may start it again — run the stop again"
   fi
   return "$fallback_rc"
 }

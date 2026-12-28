@@ -86,7 +86,7 @@ memory_single() {
   vm_lookup
   [ "$VM_STATUS" = "Running" ] || die "memory: VM ${INSTANCE} is not running"
   # The table has no instance in it, so a run over several VMs heads its block.
-  [ "${HOMEFIELD_ONE_OF_MANY:-}" != 1 ] || echo "VM ${INSTANCE}: Running"
+  [ "${HOMEFIELD_ONE_OF_MANY:-}" != 1 ] || hf_print "VM ${INSTANCE}: Running"
   # BSD date, as on macOS: today minus (days - 1), so --days 1 is today.
   cutoff="$(date -v-"$((days - 1))"d +%F)"
   rows="$(guest sh -c 'cat /var/log/homefield/memwatch-*.csv 2>/dev/null; true')" ||

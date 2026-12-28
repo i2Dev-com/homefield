@@ -10,7 +10,7 @@ update_command() {
   [ "$repo" = i2Dev-com/homefield ] || settings="${settings}HOMEFIELD_REPO=${repo} "
   [ "$ref" = v0.6.2 ] || settings="${settings}HOMEFIELD_REF=${ref} "
   [ "$ROOT" = "$HOME/.local/share/homefield" ] || settings="${settings}HOMEFIELD_HOME='${ROOT}' "
-  echo "  curl -fsSL https://raw.githubusercontent.com/${repo}/${ref}/install.sh | ${settings}bash"
+  hf_print "  curl -fsSL https://raw.githubusercontent.com/${repo}/${ref}/install.sh | ${settings}bash"
 }
 
 # public_api <repo> <commits REF|tags>: the commit REF resolves to, or the
@@ -123,7 +123,7 @@ update_check() {
     fi
   fi
   if [ "$advised" = 1 ]; then
-    echo "That replaces the tool and leaves the VM alone; homefield upgrade updates the VM."
+    hf_print "That replaces the tool and leaves the VM alone; homefield upgrade updates the VM."
   fi
 }
 
@@ -141,7 +141,7 @@ cmd_version() {
         commit) commit="$value" ;;
       esac
     done <"$ROOT/.homefield-ref"
-    echo "homefield ${ref:-unknown}${commit:+ (${commit:0:7})}, installed from ${repo:-unknown} in ${ROOT}"
+    hf_print "homefield ${ref:-unknown}${commit:+ (${commit:0:7})}, installed from ${repo:-unknown} in ${ROOT}"
     # A Homebrew install (the formula's .homefield-ref) records no commit and
     # updates through brew upgrade, so there is nothing for the check to say:
     # an empty commit skips it, silently. The if (not `&&`) keeps the branch's
@@ -150,8 +150,8 @@ cmd_version() {
       update_check "$repo" "$ref" "$commit"
     fi
   elif git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-    echo "homefield $(git -C "$ROOT" describe --always), from a checkout in ${ROOT}"
+    hf_print "homefield $(git -C "$ROOT" describe --always), from a checkout in ${ROOT}"
   else
-    echo "homefield (version unknown), in ${ROOT}"
+    hf_print "homefield (version unknown), in ${ROOT}"
   fi
 }

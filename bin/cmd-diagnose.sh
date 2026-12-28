@@ -561,12 +561,12 @@ dg_collect_prerequisites() {
 # the single-VM report; a multi-VM run prints it once before its VM blocks.
 dg_render_prereqs() {
   local i n=${#PF_NAME[@]}
-  echo ""
-  echo "Prerequisites:"
+  hf_print ""
+  hf_print "Prerequisites:"
   for ((i = 0; i < n; i++)); do
     pf_render_row "- " "$i"
   done
-  echo ""
+  hf_print ""
 }
 
 # dg_json_prereqs: the prerequisites array alone, for both JSON forms.
@@ -602,103 +602,103 @@ dg_gh_text() {
 dg_render_human() {
   local i n why repo list
   why="${DG_SKIP_WHY:-nothing to ask}"
-  echo "VM ${INSTANCE}:"
+  hf_print "VM ${INSTANCE}:"
   case "$DG_CREATED" in
-    yes) echo "  - Created: yes (${DG_VM_STATUS})" ;;
-    no) echo "  - Created: no" ;;
-    *) echo "  - Created: unknown" ;;
+    yes) hf_print "  - Created: yes (${DG_VM_STATUS})" ;;
+    no) hf_print "  - Created: no" ;;
+    *) hf_print "  - Created: unknown" ;;
   esac
   if [ "$DG_GUEST" != "checked" ]; then
-    echo "  - Guest checks: skipped (${why})"
-    [ "$DG_GH" = skipped ] || echo "  - On GitHub: $(dg_gh_text)"
+    hf_print "  - Guest checks: skipped (${why})"
+    [ "$DG_GH" = skipped ] || hf_print "  - On GitHub: $(dg_gh_text)"
   else
     case "$DG_ISO" in
-      verified) echo "  - Isolation: verified (no host data mounts, /Users hidden)" ;;
-      failed) echo "  - Isolation: $(color_wrap 3 "BROKEN") (${DG_ISO_WHY})" ;;
-      *) echo "  - Isolation: unknown (${DG_ISO_WHY})" ;;
+      verified) hf_print "  - Isolation: verified (no host data mounts, /Users hidden)" ;;
+      failed) hf_print "  - Isolation: $(color_wrap 3 "BROKEN") (${DG_ISO_WHY})" ;;
+      *) hf_print "  - Isolation: unknown (${DG_ISO_WHY})" ;;
     esac
     case "$DG_LB" in
-      verified) echo "  - Loopback: verified (closed)" ;;
-      open) echo "  - Loopback: $(color_wrap 3 "OPEN") (${DG_LB_DETAIL})" ;;
-      not-verified) echo "  - Loopback: $(color_wrap 2 "not verified") (${DG_LB_DETAIL})" ;;
-      stale) echo "  - Loopback: $(color_wrap 2 "stale") (${DG_LB_DETAIL})" ;;
-      skipped) echo "  - Loopback: $(color_wrap 2 "skipped") (${DG_LB_DETAIL})" ;;
-      unknown|*) echo "  - Loopback: not checked (pre-dates probe recording)" ;;
+      verified) hf_print "  - Loopback: verified (closed)" ;;
+      open) hf_print "  - Loopback: $(color_wrap 3 "OPEN") (${DG_LB_DETAIL})" ;;
+      not-verified) hf_print "  - Loopback: $(color_wrap 2 "not verified") (${DG_LB_DETAIL})" ;;
+      stale) hf_print "  - Loopback: $(color_wrap 2 "stale") (${DG_LB_DETAIL})" ;;
+      skipped) hf_print "  - Loopback: $(color_wrap 2 "skipped") (${DG_LB_DETAIL})" ;;
+      unknown|*) hf_print "  - Loopback: not checked (pre-dates probe recording)" ;;
     esac
     case "$DG_REG" in
       yes)
         if [ -n "$DG_NAME" ] && [ -n "$DG_URL" ]; then
-          echo "  - Registered: yes (${DG_NAME}${DG_ID:+, id ${DG_ID}}, at ${DG_URL})"
+          hf_print "  - Registered: yes (${DG_NAME}${DG_ID:+, id ${DG_ID}}, at ${DG_URL})"
         else
-          echo "  - Registered: yes (its details could not be read)"
+          hf_print "  - Registered: yes (its details could not be read)"
         fi
         ;;
-      no) echo "  - Registered: no" ;;
-      unknown) echo "  - Registered: unknown (could not ask the VM)" ;;
-      *) echo "  - Registered: skipped (${why})" ;;
+      no) hf_print "  - Registered: no" ;;
+      unknown) hf_print "  - Registered: unknown (could not ask the VM)" ;;
+      *) hf_print "  - Registered: skipped (${why})" ;;
     esac
     if [ "$DG_REG" = yes ]; then
-      echo "  - On GitHub: $(dg_gh_text)"
+      hf_print "  - On GitHub: $(dg_gh_text)"
       case "$DG_SVC" in
-        running) echo "  - Service: running (${DG_UNIT})" ;;
-        *) echo "  - Service: $(color_wrap 3 "NOT running") (${DG_UNIT:-no service installed})" ;;
+        running) hf_print "  - Service: running (${DG_UNIT})" ;;
+        *) hf_print "  - Service: $(color_wrap 3 "NOT running") (${DG_UNIT:-no service installed})" ;;
       esac
-      echo "  - Version: ${DG_VER}"
-      echo "  - Extra packages: ${DG_PKGS:-none}"
+      hf_print "  - Version: ${DG_VER}"
+      hf_print "  - Extra packages: ${DG_PKGS:-none}"
       case "$DG_NPM" in
-        ok) echo "  - npm: $(color_wrap 1 ok)" ;;
-        broken) echo "  - npm: $(color_wrap 3 "BROKEN") (a runner self-update can flatten the externals symlinks; docs/runbook.md, \"Runner updates\")" ;;
-        *) echo "  - npm: unknown (could not ask the VM)" ;;
+        ok) hf_print "  - npm: $(color_wrap 1 ok)" ;;
+        broken) hf_print "  - npm: $(color_wrap 3 "BROKEN") (a runner self-update can flatten the externals symlinks; docs/runbook.md, \"Runner updates\")" ;;
+        *) hf_print "  - npm: unknown (could not ask the VM)" ;;
       esac
       local using="the Mac's resolver"
       [ -z "$DG_DNS_SERVERS" ] || using="$DG_DNS_SERVERS"
       case "$DG_DNS" in
-        ok) echo "  - DNS: $(color_wrap 1 ok) (${using})" ;;
-        filtered | no-github | down) echo "  - DNS: $(color_wrap 2 "$DG_DNS") (${using})" ;;
-        *) echo "  - DNS: unknown (could not be checked)" ;;
+        ok) hf_print "  - DNS: $(color_wrap 1 ok) (${using})" ;;
+        filtered | no-github | down) hf_print "  - DNS: $(color_wrap 2 "$DG_DNS") (${using})" ;;
+        *) hf_print "  - DNS: unknown (could not be checked)" ;;
       esac
     else
-      echo "  - On GitHub: skipped (${why})"
-      echo "  - Service: skipped (${why})"
-      echo "  - Version: skipped (${why})"
-      echo "  - Extra packages: skipped (${why})"
-      echo "  - npm: skipped (${why})"
-      echo "  - DNS: skipped (${why})"
+      hf_print "  - On GitHub: skipped (${why})"
+      hf_print "  - Service: skipped (${why})"
+      hf_print "  - Version: skipped (${why})"
+      hf_print "  - Extra packages: skipped (${why})"
+      hf_print "  - npm: skipped (${why})"
+      hf_print "  - DNS: skipped (${why})"
     fi
   fi
   # The instance's ephemeral mode and its reset switch, the facts status
   # prints for them; their error records are problems, in the summary.
   if [ "$DG_EPH" = 1 ]; then
-    echo "  - Mode: ephemeral (one job per registration)"
+    hf_print "  - Mode: ephemeral (one job per registration)"
     if [ "$DG_RESET_VM" = 1 ]; then
-      echo "  - VM reset: on (each re-register clones a fresh VM from ${INSTANCE}-base)"
+      hf_print "  - VM reset: on (each re-register clones a fresh VM from ${INSTANCE}-base)"
     fi
   fi
   case "$DG_WATCHER" in
     off) ;;
     not-installed)
-      echo "  - Route watcher: $(color_wrap 3 "NOT installed") (the automatic fallback does not cover sleep and wake)"
+      hf_print "  - Route watcher: $(color_wrap 3 "NOT installed") (the automatic fallback does not cover sleep and wake)"
       ;;
     no-run)
-      echo "  - Route watcher: installed (no run recorded yet)"
+      hf_print "  - Route watcher: installed (no run recorded yet)"
       ;;
     failed)
-      echo "  - Route watcher: installed (last ran ${DG_WATCHER_MODE} at ${DG_WATCHER_RUN_AT}: $(color_wrap 3 FAILED))"
+      hf_print "  - Route watcher: installed (last ran ${DG_WATCHER_MODE} at ${DG_WATCHER_RUN_AT}: $(color_wrap 3 FAILED))"
       ;;
     installed)
-      echo "  - Route watcher: installed (last ran ${DG_WATCHER_MODE} at ${DG_WATCHER_RUN_AT}: ${DG_WATCHER_RESULT})"
+      hf_print "  - Route watcher: installed (last ran ${DG_WATCHER_MODE} at ${DG_WATCHER_RUN_AT}: ${DG_WATCHER_RESULT})"
       ;;
   esac
   case "$DG_SCALER" in
     off) ;;
-    no-run) echo "  - Demand scaler: armed (no tick recorded yet)" ;;
-    failed) echo "  - Demand scaler: last tick at ${DG_SCALER_AT}: $(color_wrap 3 FAILED) (${DG_SCALER_ACTION})" ;;
-    ok) echo "  - Demand scaler: last tick at ${DG_SCALER_AT}: ${DG_SCALER_RESULT} (${DG_SCALER_ACTION})" ;;
+    no-run) hf_print "  - Demand scaler: armed (no tick recorded yet)" ;;
+    failed) hf_print "  - Demand scaler: last tick at ${DG_SCALER_AT}: $(color_wrap 3 FAILED) (${DG_SCALER_ACTION})" ;;
+    ok) hf_print "  - Demand scaler: last tick at ${DG_SCALER_AT}: ${DG_SCALER_RESULT} (${DG_SCALER_ACTION})" ;;
   esac
   if [ "$DG_WEBHOOK" = 1 ]; then
     case "$DG_WEBHOOK_CONFIG" in
       missing)
-        echo "  - Webhook receiver: agent ${DG_WEBHOOK_AGENT} (setup incomplete: no config)"
+        hf_print "  - Webhook receiver: agent ${DG_WEBHOOK_AGENT} (setup incomplete: no config)"
         ;;
       *)
         local recv
@@ -709,70 +709,70 @@ dg_render_human() {
           *) recv="receiver not checked" ;;
         esac
         [ "$DG_WEBHOOK_SECRET" = "missing" ] && recv="${recv}; secret missing"
-        echo "  - Webhook receiver: agent ${DG_WEBHOOK_AGENT}, ${recv} (${DG_WEBHOOK_URL})"
+        hf_print "  - Webhook receiver: agent ${DG_WEBHOOK_AGENT}, ${recv} (${DG_WEBHOOK_URL})"
         ;;
     esac
   fi
-  echo ""
-  echo "GitHub:"
+  hf_print ""
+  hf_print "GitHub:"
   case "$DG_GROUP" in
     n/a)
-      echo "  - Group: n/a (repository-scoped registration)"
-      echo "  - Repositories in group: n/a (a repository-scoped runner serves only $(url_path "$DG_URL"))"
+      hf_print "  - Group: n/a (repository-scoped registration)"
+      hf_print "  - Repositories in group: n/a (a repository-scoped runner serves only $(url_path "$DG_URL"))"
       ;;
     checked | not-checked)
       if [ -n "$DG_GROUP_NAME" ]; then
         list="${DG_GROUP_VIS} repositories"
         [ "$DG_GROUP_VIS" != selected ] || list="selected repositories"
-        echo "  - Group: ${DG_GROUP_NAME} (${list}, public $([ "$DG_GROUP_PUB" = true ] && echo on || echo off))"
+        hf_print "  - Group: ${DG_GROUP_NAME} (${list}, public $([ "$DG_GROUP_PUB" = true ] && echo on || echo off))"
         case "$DG_GROUP_VIS" in
           selected)
             if [ "$DG_GROUP" = "not-checked" ]; then
-              echo "  - Repositories in group: not checked (${DG_GROUP_WHY})"
+              hf_print "  - Repositories in group: not checked (${DG_GROUP_WHY})"
             elif [ -z "$DG_REPOS" ]; then
-              echo "  - Repositories in group: none (run 'bin/homefield adopt --repo <owner>/<repo>')"
+              hf_print "  - Repositories in group: none (run 'bin/homefield adopt --repo <owner>/<repo>')"
             else
               list=""
               while IFS= read -r repo; do
                 [ -n "$repo" ] || continue
                 list="${list:+${list}, }${repo}"
               done <<<"$DG_REPOS"
-              echo "  - Repositories in group: ${list}"
+              hf_print "  - Repositories in group: ${list}"
             fi
             ;;
-          private) echo "  - Repositories in group: every private repository in the organization" ;;
-          *) echo "  - Repositories in group: every repository in the organization" ;;
+          private) hf_print "  - Repositories in group: every private repository in the organization" ;;
+          *) hf_print "  - Repositories in group: every repository in the organization" ;;
         esac
       else
-        echo "  - Group: not checked (${DG_GROUP_WHY})"
+        hf_print "  - Group: not checked (${DG_GROUP_WHY})"
       fi
       ;;
-    *) echo "  - Group: skipped (${DG_GROUP_WHY:-${why}})" ;;
+    *) hf_print "  - Group: skipped (${DG_GROUP_WHY:-${why}})" ;;
   esac
   [ "${HOMEFIELD_DIAGNOSE_SKIP_PREREQS:-}" = 1 ] || dg_render_prereqs
   n=${#DG_P_MSG[@]}
   if [ "$n" -eq 0 ]; then
     if [ "${#DG_WARN[@]}" -eq 0 ]; then
-      printf '%s\n' "$(color_wrap 1 "Summary: healthy.")"
+      hf_print "$(color_wrap 1 "Summary: healthy.")"
     else
-      printf '%s\n' "$(color_wrap 1 "Summary: healthy as far as it could be checked.")"
+      hf_print "$(color_wrap 1 "Summary: healthy as far as it could be checked.")"
     fi
   else
-    if [ "$n" -eq 1 ]; then printf '%s\n' "$(color_wrap 3 "Summary: 1 problem found.")"; else printf '%s\n' "$(color_wrap 3 "Summary: ${n} problems found.")"; fi
+    if [ "$n" -eq 1 ]; then hf_print "$(color_wrap 3 "Summary: 1 problem found.")"; else hf_print "$(color_wrap 3 "Summary: ${n} problems found.")"; fi
     for ((i = 0; i < n; i++)); do
-      printf '  %d. %s\n' "$((i + 1))" "$(color_wrap 3 "${DG_P_MSG[i]}")"
-      [ -z "${DG_P_FIX[i]}" ] || echo "     Fix: ${DG_P_FIX[i]}"
+      hf_print "  $((i + 1)). $(color_wrap 3 "${DG_P_MSG[i]}")"
+      [ -z "${DG_P_FIX[i]}" ] || hf_print "     Fix: ${DG_P_FIX[i]}"
     done
   fi
   for ((i = 0; i < ${#DG_WARN[@]}; i++)); do
-    echo "  Note: ${DG_WARN[i]}"
+    hf_print "  Note: ${DG_WARN[i]}"
   done
   if [ "$n" -eq 0 ]; then
     for ((i = 0; i < ${#DG_HINT[@]}; i++)); do
-      echo "  Next: ${DG_HINT[i]}"
+      hf_print "  Next: ${DG_HINT[i]}"
     done
   else
-    echo "  The other failure modes: docs/runbook.md, \"Failure modes\"."
+    hf_print "  The other failure modes: docs/runbook.md, \"Failure modes\"."
   fi
 }
 
@@ -944,12 +944,12 @@ diagnose_many() {
   first=1
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    [ "$first" = 1 ] || echo ""
+    [ "$first" = 1 ] || hf_print ""
     first=0
     HOMEFIELD_DIAGNOSE_SKIP_PREREQS=1 instance_command "$name" diagnose || rc=1
   done <<<"$names"
   if [ "$fails" != 0 ]; then
-    echo "homefield: ${fails} prerequisite check(s) failed above; they affect every VM on this Mac." >&2
+    hf_print --stderr "homefield: ${fails} prerequisite check(s) failed above; they affect every VM on this Mac."
     rc=1
   fi
   return "$rc"

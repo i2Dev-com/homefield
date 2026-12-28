@@ -367,7 +367,7 @@ webhook_status() {
     esac
   done
   if [ ! -f "$(webhook_plist_path)" ]; then
-    echo "agent: not installed (run 'homefield webhook setup --hostname <fqdn>')"
+    hf_print "agent: not installed (run 'homefield webhook setup --hostname <fqdn>')"
     return 1
   fi
   # launchctl list writes the agent list to stdout, and grep -q's early exit
@@ -379,39 +379,39 @@ webhook_status() {
   launchctl_list="$(launchctl list 2>/dev/null || true)"
   case "$launchctl_list" in
     *"com.homefield.webhook"*)
-      echo "agent: loaded ($(webhook_plist_path))" ;;
+      hf_print "agent: loaded ($(webhook_plist_path))" ;;
     *)
-      echo "agent: installed but not loaded (launchctl load $(webhook_plist_path))"
+      hf_print "agent: installed but not loaded (launchctl load $(webhook_plist_path))"
       rc=1 ;;
   esac
   if ! hostname="$(webhook_config_get hostname)" || ! port="$(webhook_config_get port)"; then
-    echo "setup: config missing (re-run 'homefield webhook setup --hostname <fqdn>')"
+    hf_print "setup: config missing (re-run 'homefield webhook setup --hostname <fqdn>')"
     return 1
   fi
-  echo "url: $(webhook_url)"
+  hf_print "url: $(webhook_url)"
   if [ -s "$(webhook_secret_file)" ]; then
-    echo "secret: present"
+    hf_print "secret: present"
   else
-    echo "secret: missing (re-run 'homefield webhook setup')"
+    hf_print "secret: missing (re-run 'homefield webhook setup')"
     rc=1
   fi
   local id
   if id="$(webhook_tunnel_id)" && [ -n "$id" ]; then
-    echo "tunnel: $id"
+    hf_print "tunnel: $id"
   else
-    echo "tunnel: not found (cloudflared tunnel list; re-run 'homefield webhook setup')"
+    hf_print "tunnel: not found (cloudflared tunnel list; re-run 'homefield webhook setup')"
     rc=1
   fi
   if webhook_receiver_answers "$port"; then
     # The listener answers the receiver's healthz: it is our receiver.
-    echo "receiver: listening on 127.0.0.1:$port"
+    hf_print "receiver: listening on 127.0.0.1:$port"
   elif webhook_port_free "$port"; then
-    echo "receiver: not answering on 127.0.0.1:$port (check $(webhook_log_file))"
+    hf_print "receiver: not answering on 127.0.0.1:$port (check $(webhook_log_file))"
     rc=1
   else
     # Something listens but it is not the receiver: reporting it as ours
     # would be a false positive (an unrelated process on the port).
-    echo "receiver: 127.0.0.1:$port is held by another process (check $(webhook_log_file); re-run 'homefield webhook setup' with another --port)"
+    hf_print "receiver: 127.0.0.1:$port is held by another process (check $(webhook_log_file); re-run 'homefield webhook setup' with another --port)"
     rc=1
   fi
   return "$rc"
