@@ -28,7 +28,7 @@ plist_env() {
   IFS= read -r -n 6 magic <"$1" || true
   if [ "$magic" = bplist ]; then
     xml="$(plutil -convert xml1 -o - "$1" 2>/dev/null)" || {
-      echo "homefield: could not read the settings saved in $1; it was left as it is (delete it to start from the defaults)" >&2
+      hf_print --stderr "homefield: could not read the settings saved in $1; it was left as it is (delete it to start from the defaults)"
       return 1
     }
   else

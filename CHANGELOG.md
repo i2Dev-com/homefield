@@ -22,6 +22,12 @@ fail, such as a new guard in the routing expression, bumps the minor version
   Their human-facing lines, and the human report lines `start` and `stop`
   share in `cmd-status.sh`, go through `hf_print`; `--json` and captured
   values are unchanged.
+- Fixed: state-changing warnings and `install.sh`'s progress lines no longer
+  stop on an interrupted write (EINTR) while piped (#394). The warnings in
+  `bin/lib/scaler.sh`, `bin/lib/github.sh`, `bin/lib/state.sh` and
+  `bin/lib/launchd.sh` go through `hf_print --stderr`; `install.sh` has its own
+  retried `say` helper. Captured values, prompts and `--json` output are
+  unchanged.
 - Fixed: `start` no longer reports `taking jobs: no` for a runner that connects
   a few seconds after its VM boots (#384). It now waits up to 60 seconds for the
   runner of a VM it had to boot. On an `--auto-route` VM the early answer also

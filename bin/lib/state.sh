@@ -67,7 +67,7 @@ vm_version_record() {
   [ "${1:-}" != base ] || key=base_tool_version
   v="$(tool_version)"
   state_set "$key" "${v:-checkout}" ||
-    echo "homefield: could not record the version of ${INSTANCE} in $(state_file); status will call it behind" >&2
+    hf_print --stderr "homefield: could not record the version of ${INSTANCE} in $(state_file); status will call it behind"
 }
 
 # vm_version_from_base: INSTANCE was just cloned from its base.

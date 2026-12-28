@@ -40,11 +40,34 @@ INSTANCE="${HOMEFIELD_INSTANCE:-homefield}"
 TTY="${HOMEFIELD_TTY:-/dev/tty}"
 WORK=""
 
+# say [--stderr] <text...>: one progress/warning line, retried.
+# A builtin printf writing to a pipe can fail with "write error: Interrupted
+# system call" on macOS's bash 3.2; under set -e that ends the installer
+# part-way through. Retrying the same line absorbs the transient case; a
+# failure that persists (broken pipe, full disk) still returns 1, so the caller
+# stops as before.
+say() {
+  local to_stderr=0 attempt
+  [ "${1:-}" != --stderr ] || { to_stderr=1; shift; }
+  for attempt in 1 2 3; do
+    if [ "$to_stderr" = 1 ]; then
+      if [ "$attempt" = 3 ]; then
+        printf '%s\n' "$*" >&2 || return 1
+      elif printf '%s\n' "$*" >&2 2>/dev/null; then
+        return 0
+      fi
+    elif [ "$attempt" = 3 ]; then
+      printf '%s\n' "$*" || return 1
+    elif printf '%s\n' "$*" 2>/dev/null; then
+      return 0
+    fi
+  done
+}
 die() {
-  echo "install.sh: $*" >&2
+  say --stderr "install.sh: $*" || true
   exit 1
 }
-log() { echo "install.sh: $*"; }
+log() { say "install.sh: $*"; }
 
 cleanup() {
   [ -z "$WORK" ] || rm -rf "$WORK"
@@ -190,11 +213,11 @@ path_hint() {
   local dir="$1" shown="$1"
   case ":$PATH:" in *":$dir:"*) return 0 ;; esac
   [ "$dir" != "$HOME/.local/bin" ] || shown="\$HOME/.local/bin"
-  echo
-  echo "$dir is not on your PATH. Copy-paste this line to add it now, in this terminal:"
-  echo "  export PATH=\"$shown:\$PATH\""
-  echo "To make it permanent, put the same line in ~/.zshrc:"
-  echo "  export PATH=\"$shown:\$PATH\""
+  say ""
+  say "$dir is not on your PATH. Copy-paste this line to add it now, in this terminal:"
+  say "  export PATH=\"$shown:\$PATH\""
+  say "To make it permanent, put the same line in ~/.zshrc:"
+  say "  export PATH=\"$shown:\$PATH\""
 }
 
 # lima_new_enough: limactl reports 2.3 or later, the minimum bin/homefield's
@@ -330,23 +353,23 @@ elif "$installed" help 2>/dev/null </dev/null | grep -q '^  setup '; then first=
   # VM and briefly stop the runner, which nobody asked for, and advice to set
   # up a runner would be wrong.
   if [ $# -eq 0 ] && vm_exists; then
-    echo
-    echo "The VM ${INSTANCE} already exists and was not changed. To update it too:"
-    echo "  homefield upgrade${on}"
-    echo "If its setup never finished (homefield status${on} shows no registration), finish it with:"
-    echo "  homefield ${first}${on}"
+    say ""
+    say "The VM ${INSTANCE} already exists and was not changed. To update it too:"
+    say "  homefield upgrade${on}"
+    say "If its setup never finished (homefield status${on} shows no registration), finish it with:"
+    say "  homefield ${first}${on}"
     return 0
   fi
   if [ $# -gt 0 ] || have_tty; then
-    echo
+    say ""
     if have_tty; then
       exec "$installed" "$first" "$@" <"$TTY"
     fi
     exec "$installed" "$first" "$@" </dev/null
   fi
-  echo
-  echo "Next, set up the runner:"
-  echo "  homefield ${first}${on} --url https://github.com/<org>      # or https://github.com/<owner>/<repo> (a personal account needs a repository)"
+  say ""
+  say "Next, set up the runner:"
+  say "  homefield ${first}${on} --url https://github.com/<org>      # or https://github.com/<owner>/<repo> (a personal account needs a repository)"
 }
 
 main "$@"
