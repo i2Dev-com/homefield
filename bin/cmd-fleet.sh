@@ -27,7 +27,7 @@ fleet_status() {
     if [ "$json" = "1" ]; then
       printf '{"total":0,"online":0,"idle":0,"busy":0,"offline":0,"vms":[]}\n'
     else
-      printf 'No HomeField VMs found on this Mac.\n'
+      hf_print "No HomeField VMs found on this Mac."
       fleet_watch_status_line
     fi
     return 0
@@ -37,6 +37,7 @@ fleet_status() {
   local json_items=""
   local rows=""
   local inst=""
+  local line=""
 
   while IFS= read -r inst; do
     [ -n "$inst" ] || continue
@@ -94,8 +95,9 @@ fleet_status() {
         json_items="$item"
       fi
     else
-      rows="${rows}$(printf '%-18s %-10s %-18s %-10s %-10s %-10s %s\n' \
-        "$inst" "$vm_state" "$runner_name" "$gh_state" "$svc_state" "$job_state" "$mode")"$'\n'
+      printf -v line '%-18s %-10s %-18s %-10s %-10s %-10s %s' \
+        "$inst" "$vm_state" "$runner_name" "$gh_state" "$svc_state" "$job_state" "$mode"
+      rows="${rows}${line}"$'\n'
     fi
   done <<< "$instances"
 
@@ -103,11 +105,16 @@ fleet_status() {
     printf '{"total":%d,"online":%d,"idle":%d,"busy":%d,"offline":%d,"vms":[%s]}\n' \
       "$total" "$online" "$idle" "$busy" "$offline" "$json_items"
   else
-    printf '%-18s %-10s %-18s %-10s %-10s %-10s %s\n' \
+    printf -v line '%-18s %-10s %-18s %-10s %-10s %-10s %s' \
       "INSTANCE" "VM" "RUNNER" "GITHUB" "SERVICE" "JOB" "MODE"
-    printf '%s' "$rows"
-    printf 'Fleet: %d total, %d online (%d idle, %d busy), %d offline\n' \
+    hf_print "$line"
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      hf_print "$line"
+    done <<<"$rows"
+    printf -v line 'Fleet: %d total, %d online (%d idle, %d busy), %d offline' \
       "$total" "$online" "$idle" "$busy" "$offline"
+    hf_print "$line"
     fleet_watch_status_line
   fi
 }

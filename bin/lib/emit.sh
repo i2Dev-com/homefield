@@ -111,13 +111,14 @@ pf_add() {
 # diagnose's list. One rendering, so the two commands cannot disagree about
 # what a level looks like.
 pf_render_row() {
-  local prefix="$1" i="$2" level level_color
+  local prefix="$1" i="$2" level level_color line
   case "${PF_LEVEL[i]}" in
     ok) level=OK; level_color=1 ;;
     warn) level=WARN; level_color=2 ;;
     *) level=FAIL; level_color=3 ;;
   esac
-  printf '  %s%s%-6s%s%s\n' "$prefix" "$(hf_color "$level_color")" "$level" "$(hf_color 0)" "${PF_MSG[i]}"
+  printf -v line '  %s%s%-6s%s%s' "$prefix" "$(hf_color "$level_color")" "$level" "$(hf_color 0)" "${PF_MSG[i]}"
+  hf_print "$line"
 }
 
 # json_str <text>: <text> as a JSON string literal. Plain bash: a stock Mac has

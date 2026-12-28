@@ -107,13 +107,14 @@ preflight_collect() {
 
 # pf_line <ok|warn|fail> <message>: render one status row outside preflight_collect.
 pf_line() {
-  local level_kind="$1" msg="$2" level level_color
+  local level_kind="$1" msg="$2" level level_color line
   case "$level_kind" in
     ok) level=OK; level_color=1 ;;
     warn) level=WARN; level_color=2 ;;
     *) level=FAIL; level_color=3 ;;
   esac
-  printf '  %s%-6s%s%s\n' "$(hf_color "$level_color")" "$level" "$(hf_color 0)" "$msg"
+  printf -v line '  %s%-6s%s%s' "$(hf_color "$level_color")" "$level" "$(hf_color 0)" "$msg"
+  hf_print "$line"
 }
 
 # pf_sha256_cmd: print the sha256 command to use on this host. Falls back to
@@ -363,15 +364,14 @@ cmd_preflight() {
     [ "${PF_LEVEL[i]}" = ok ] || [ "${PF_LEVEL[i]}" = warn ] || failed=$((failed + 1))
   done
   # Summary
-  echo ""
+  hf_print ""
   if [ "$failed" -eq 0 ]; then
-    printf '%s\n' "$(color_wrap 1 "All checks passed (${total}/${total}).")"
+    hf_print "$(color_wrap 1 "All checks passed (${total}/${total}).")"
     if [ "$prefetch" -eq 1 ] || { [ "$no_prefetch" -eq 0 ] && have_terminal; }; then
       preflight_image
     fi
     return 0
   fi
-  printf '%s ' "$(color_wrap 3 "FAILED ${failed}/${total} check(s).")"
-  echo "Fix the above and retry."
+  hf_print "$(color_wrap 3 "FAILED ${failed}/${total} check(s).") Fix the above and retry."
   return 1
 }
